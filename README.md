@@ -94,7 +94,7 @@ EclipseGraphics' panels.
 | [`Install-PartyVisuals.ps1`](install/Install-PartyVisuals.ps1) | Installs EclipseGraphics and this bundle at pinned commits, keeps NodeCG to this machine, stores the engine's token and, with `-Autostart`, keeps NodeCG running from logon. Windows PowerShell 5.1 or PowerShell 7. |
 | [`Start-PartyVisualsNodecg.ps1`](install/Start-PartyVisualsNodecg.ps1) | Runs NodeCG without a window, starts it again after any exit, and logs its output and exit codes. `-Register`, `-Stop` and `-Resume` manage its task. |
 | [`Start-PartyVisualsBrowser.ps1`](install/Start-PartyVisualsBrowser.ps1) | Opens the visualizer fullscreen in a dedicated Chrome profile, reopens it after it closes or the session moves, and supervises the local browser helper. `-Register`, `-Stop` and `-Resume` manage its task. |
-| [`companion-page.md`](install/companion-page.md) | A Companion page with the engine's buttons and the visuals' side by side. |
+| [`companion-page.md`](install/companion-page.md) | Use the Generic HTTP visuals buttons. The lightshow-specific Companion module referenced by the page guide is no longer distributed. |
 
 From a normal (not elevated) PowerShell window, as the Windows user who runs the show:
 
@@ -135,7 +135,7 @@ What the script does:
 It can be run again: what is in place is kept, and the packages are installed again
 only when a lockfile or the Node.js major version changed. After an update run, stop and start
 **PartyVisuals NodeCG** so NodeCG loads the new bundle. `-NewToken` asks for the token again
-(after the engine's token changed; Companion's `lightshow` connection needs it too),
+after the engine’s token changes,
 `-LightshowUrl` changes the address, `-EclipseGraphicsCommit` and `-BundleRef` (a commit,
 or a `vX.Y.Z` tag) move the pins, and `-Uninstall` removes the task and the folder, only
 a folder the script set up (its marker file in it) and not one reached through a link.
@@ -297,8 +297,7 @@ To bring the live-audio page to a show PC that runs an older setup, in this orde
    still captures the page but logs `presets` and `data` as "waiting for sound",
    `renderer` as "no WebGL 2?", and leaves them out of its status file.
 3. **The bundle**: `Install-PartyVisuals.ps1` (its default bundle is `4435a3a`, release
-   v0.1.3; `da1c162` was the first with the page; `-BundleRef` takes a later commit or
-   release tag), then stop and start
+   v0.1.3; use `-BundleRef` to select a later commit or release tag), then stop and start
    NodeCG.
 4. **The configuration**: `visualizerUrl` in a copy of the controller's `config.json`,
    checked with `party-visuals.exe check` and staged with `-ConfigPath`

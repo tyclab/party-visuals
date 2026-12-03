@@ -3,11 +3,9 @@
 The controller owns one NodeCG/browser/capture session. CLI, interactive menu,
 tray and login task address that owner. Manual Off survives sleep, unlock,
 sign-in and retries. Closing the menu leaves visuals running; Stop records Off
-before shutdown. A closed browser leaves visuals Off until Start, and so does
-a controller that starts in Manual mode with a Start left over, avoiding a guess
-about whether an exit was deliberate. In Follow Party and Follow Lightshow the
-Start stays across a restart of the controller or of Windows: the followed
-state decides whether visuals run, so there is nothing to guess.
+before shutdown. Closing the browser leaves visuals Off until Start. Manual mode also starts Off after a restart.
+Follow Party and Follow Lightshow retain Start across controller and Windows restarts; the followed
+state determines whether visuals run.
 
 The executable reuses tycswap's public native tray adapter at the pinned Go
 revision. It does not run tycswap, use its accounts or require WSL. Automatic
