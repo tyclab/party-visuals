@@ -162,8 +162,8 @@ The first line generates the Windows version resource and manifest (`asInvoker`,
 aware); CI does the same, so no binary resource is committed. Then, in Windows PowerShell 5.1:
 
 ```powershell
-./Install-PartyVisualsController.ps1 -Action Stage -ControllerExe ./party-visuals.exe -ExpectedSha256 <reviewed-sha256> -ImportLegacy
-./Install-PartyVisualsController.ps1 -Action Cutover
+../install/Install-PartyVisualsController.ps1 -Action Stage -ControllerExe ./party-visuals.exe -ExpectedSha256 <reviewed-sha256> -ImportLegacy
+../install/Install-PartyVisualsController.ps1 -Action Cutover
 ```
 
 Stage verifies the hash, validates the configuration without starting anything and copies the
