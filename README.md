@@ -51,7 +51,9 @@ As the Windows user who runs the show, in a normal (not elevated) PowerShell win
 3. Copy `tools/browser-visuals` from lightshow commit `91d0b405` or later to
    `%LOCALAPPDATA%\PartyVisuals\browser-visuals` and run `npm.cmd ci --omit=dev --ignore-scripts`
    there. Lightshow has no releases; an older helper refuses the live-audio page.
-4. Install the controller from a release ([controller/README.md](controller/README.md#installation)).
+4. Install the controller from a release with `-Cutover`
+   ([controller/README.md](controller/README.md#installation)), then choose **Start visuals** in
+   its tray. Visuals begin Off, and NodeCG runs only while they run.
 5. Open the dashboard at <http://127.0.0.1:9090/>: the **Party visuals** panel shows the link to
    the engine.
 
@@ -100,7 +102,7 @@ To bring the live-audio page to a show PC, in this order:
 
   A refused command answers HTTP 400 with the reason; open the same address in a browser to read
   it. Commands from another site (browser `Origin`) and from a host name outside IP addresses,
-  `localhost`, `*.local` and `allowHosts` are refused with 403.
+  `localhost`, `*.localhost`, `*.local` and `allowHosts` are refused with 403.
 - **Optional graphics** at 1920 × 1080 with a transparent background, for a browser source:
   `…/graphics/wash.html` and `…/graphics/bar.html` (`?position=top` for the top), under
   `http://127.0.0.1:9090/bundles/party-visuals/`. With NodeCG's login on, add the user's `?key=…`.
@@ -110,7 +112,7 @@ To bring the live-audio page to a show PC, in this order:
 
 | Symptom | Check |
 | --- | --- |
-| Live-audio page calm or black | its lower left and its `data-party-wait` attribute (also in the helper's log and status file) name the wait, see below |
+| Live-audio page calm or black | its lower left and its `data-party-wait` attribute name the wait, see below; a helper from lightshow `52ad9beb` or later names it in its log and status file too (an older one logs `data`, `renderer`, `presets` and `webgl` as a general wait and leaves them out of its status file) |
 | Music Assistant page black while music plays | Music Assistant draws from its player queue; audio that bypasses the queue plays with a black visualizer |
 | Visuals on the wrong screen | the newest `visuals open on` line in `controller.log` ([Choosing the screen](controller/README.md#choosing-the-screen)) |
 | Controller not running | the end of `controller.log` ([Keeping the controller running](controller/README.md#keeping-the-controller-running)) |
@@ -145,7 +147,7 @@ full schema, and nothing else is accepted.
 | `graphics.maxFps` | 30 | frame cap of the wash and the bar (10 to 60) |
 | `graphics.offsetMs` | 0 | shifts the wash and bar beat, −1000 to 1000 ms; positive draws earlier, for a projector's delay |
 | `graphics.presetSeconds` | 30 | seconds of picture per live-audio preset (10 to 600) |
-| `allowHosts` | empty | host names `api/` answers to besides IP addresses, `localhost` and `*.local` |
+| `allowHosts` | empty | host names `api/` answers to besides IP addresses, `localhost`, `*.localhost` and `*.local` |
 
 ## Local checks
 
