@@ -1,12 +1,12 @@
 module github.com/tyclab/party-visuals/controller
 
-go 1.25.5
+go 1.26.7
 
 toolchain go1.26.10
 
 require (
-	github.com/tyclab/tycswap v0.7.28-0.20261028153030-3c25dd8f6147
-	golang.org/x/sys v0.47.0
+	github.com/tyclab/tycswap v0.30.6
+	golang.org/x/sys v0.50.0
 )
 
 require (
