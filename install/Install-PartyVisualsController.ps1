@@ -179,6 +179,13 @@ function Register-ControllerTask([string] $Exe) {
     $task = New-ControllerTaskDefinition $Exe
     Register-ScheduledTask -TaskName $ControllerTask -Action $task.Action -Trigger $task.Triggers -Settings $task.Settings -User $task.User -RunLevel Limited -Force | Out-Null
 }
+# Start-ControllerTask starts the task in this Windows session. Start-ScheduledTask leaves the
+# session to Task Scheduler; it can pick one Windows left behind, and the start fails (0xC0000142).
+function Start-ControllerTask($Scheduler) {
+    $Scheduler.Connect()
+    $useSessionId = 4
+    $null = $Scheduler.GetFolder('\').GetTask($ControllerTask).RunEx($null, $useSessionId, [Diagnostics.Process]::GetCurrentProcess().SessionId, $null)
+}
 function Send-ControllerQuit([string] $Exe) {
     if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { return }
     $priorErrorPreference = $ErrorActionPreference
@@ -241,7 +248,7 @@ function Cutover-Controller($Journal) {
     Register-ControllerTask $Journal.exe
     $Journal.phase = 'registered'; Save-ControllerJson $JournalPath $Journal
     } finally { $guard.Dispose() }
-    Start-ScheduledTask -TaskName $ControllerTask
+    Start-ControllerTask (New-Object -ComObject Schedule.Service)
     Wait-ControllerReady $Journal.exe
     $Journal.phase = 'active'; Save-ControllerJson $JournalPath $Journal
     Write-Host 'Controller activated. Start visuals explicitly from the tray or CLI; rig controls were not changed.'
