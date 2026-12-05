@@ -59,10 +59,16 @@ try {
     $task = New-ControllerTaskDefinition (Join-Path $sandbox 'releases\abc\party-visuals.exe')
     $watch = @($task.Triggers | Where-Object { $_.Repetition -and $_.Repetition.Interval -eq 'PT1M' })
     Check 'the task starts at logon and asks every minute without end, ignoring the start while the controller runs' ($task.Triggers.Count -eq 2 -and $watch.Count -eq 1 -and -not $watch[0].Repetition.Duration -and "$($task.Settings.MultipleInstances)" -eq 'IgnoreNew' -and $task.Action.Arguments -eq ('--root "' + $sandbox + '" app'))
+    $script:asked = ''; $script:run = @()
+    $fakeTask = New-Object psobject | Add-Member -PassThru -MemberType ScriptMethod -Name RunEx -Value { param($params, $flags, $session, $user) $script:run = @($flags, $session) }
+    $fakeFolder = New-Object psobject | Add-Member -PassThru -MemberType ScriptMethod -Name GetTask -Value { param($name) $script:asked = $name; $fakeTask }
+    $fakeScheduler = New-Object psobject | Add-Member -PassThru -MemberType ScriptMethod -Name Connect -Value { } | Add-Member -PassThru -MemberType ScriptMethod -Name GetFolder -Value { param($folder) $fakeFolder }
+    Start-ControllerTask $fakeScheduler
+    Check 'the controller task is started in the Windows session of whoever runs the installer' ($script:asked -eq $ControllerTask -and $script:run.Count -eq 2 -and $script:run[0] -eq 4 -and $script:run[1] -eq [Diagnostics.Process]::GetCurrentProcess().SessionId)
     $script:events = @()
     function Test-ControllerBinary($Exe) { $script:events += 'check' }
     function Register-ControllerTask($Exe) { $script:events += 'register'; $guard = Enter-ControllerOwnership; $guard.Dispose() }
-    function Start-ScheduledTask($TaskName) { $script:events += 'start'; $guard = Enter-ControllerOwnership; $guard.Dispose() }
+    function Start-ControllerTask($Scheduler) { $script:events += 'start'; $guard = Enter-ControllerOwnership; $guard.Dispose() }
     $candidate = Join-Path $sandbox 'candidate.json'; [IO.File]::WriteAllText($candidate,'{}')
     function Wait-ControllerReady($Exe) { $script:events += 'ready' }
     $journal = [pscustomobject]@{ version=1;phase='staged';exe='fake.exe';config=$candidate;tasks=@() }
