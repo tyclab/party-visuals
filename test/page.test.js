@@ -241,16 +241,16 @@ test('the live-audio page draws from the live input, goes calm on silence and on
 });
 
 test('a renderer or preset pack that did not load, and presets that do not compile, each say so instead of "no WebGL 2"', { timeout: 60_000 }, async (t) => {
-  const missing = async (file) => {
+  const missing = async (file, reason) => {
     const { page, look, open } = await openPage(t);
     await page.route(`**/node_modules/${file}`, (route) => route.abort());
     await open();
-    return until(async () => { const now = await look(); return now.wait && now; }, `the page's reason without ${file}`, 5000);
+    return until(async () => { const now = await look(); return now.wait === reason && now; }, `the page saying ${reason} without ${file}`, 5000);
   };
-  const noRenderer = await missing('butterchurn/lib/butterchurn.min.js');
+  const noRenderer = await missing('butterchurn/lib/butterchurn.min.js', 'renderer');
   assert.deepEqual([noRenderer.wait, noRenderer.canvas, noRenderer.status], ['renderer', 0, 'The renderer did not load; reloading in 30 s'],
     'no canvas, so the helper says the visualizer is unavailable');
-  const noPack = await missing('butterchurn-presets/lib/butterchurnPresets.min.js');
+  const noPack = await missing('butterchurn-presets/lib/butterchurnPresets.min.js', 'presets');
   assert.deepEqual([noPack.wait, noPack.status], ['presets', 'No preset of the pack loaded; reloading in 30 s']);
   assert.ok(noPack.canvas > 0 && noPack.opacity === 0, 'a renderer without a preset: hidden, so the helper reads it as idle');
 
