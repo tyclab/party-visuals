@@ -101,7 +101,7 @@ Why a controller ended is at the end of `controller.log`:
 | Line | Meaning |
 | --- | --- |
 | `controller did not start: <error>` | refused configuration, or another controller holds the folder (exit 1) |
-| `controller stopped: <error>` | gave up while running, for example Windows refused the tray icon (exit 1) |
+| `controller stopped: <error>` | gave up while running, for example Windows refused the tray's window (exit 1) |
 | `panic: …` or `Exception 0x…` with stacks | Go runtime crash (exit 2) |
 | `controller closed: Off was not saved, …` | ended (for example Ctrl+C) with Off unsaved |
 
