@@ -250,6 +250,42 @@ func TestAnOffAQuitLeftInAFollowModeEndsAtTheNextControllersFirstNoPartyReading(
 		}
 	}
 }
+func TestInAFollowModeAStopWithNoPartyOnSkipsNoParty(t *testing.T) {
+	for _, mode := range followModes {
+		t.Run(mode, func(t *testing.T) {
+			b := &fakeBackend{}
+			m, store := newManager(t, b)
+			m.Apply(mode)
+			m.Event(mode, "party-off")
+			eventually(t, func() bool { return m.Snapshot().Phase == "waiting-for-party" })
+			generation := m.Snapshot().Generation
+			if e := m.Apply("stop"); e != nil {
+				t.Fatal(e)
+			}
+			if s := settled(t, m); s.Phase != "waiting-for-party" || s.Generation != generation {
+				t.Fatalf("a Stop with no party on changed %+v", s)
+			}
+			if v, e := store.Load(); e != nil || !v.Requested || v.ManualOff {
+				t.Fatalf("the store holds %+v, %v", v, e)
+			}
+			m.Event(mode, "party-on")
+			eventually(t, func() bool { return m.Snapshot().Phase == "running" })
+		})
+	}
+}
+func TestInAFollowModeAStopWithNoPartyOnRetriesAWorkerThatDidNotStop(t *testing.T) {
+	b := &fakeBackend{stopErr: errors.New("owned worker did not exit")}
+	m, _ := newManager(t, b)
+	m.Apply("follow-lightshow")
+	m.Apply("start")
+	m.Event("follow-lightshow", "party-on")
+	eventually(t, func() bool { return m.Snapshot().Phase == "running" })
+	m.Event("follow-lightshow", "party-off")
+	eventually(t, func() bool { return strings.Contains(m.Snapshot().Reason, "did not stop") })
+	b.sessions[0].end(nil)
+	m.Apply("stop")
+	eventually(t, func() bool { return m.Snapshot().Phase == "waiting-for-party" })
+}
 func TestInManualNoPartyLeavesOff(t *testing.T) {
 	b := &fakeBackend{}
 	m, store := newManager(t, b)
