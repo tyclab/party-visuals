@@ -192,21 +192,96 @@ func TestUnknownBrowserExitPersistsOff(t *testing.T) {
 
 var followModes = []string{"follow-party", "follow-lightshow"}
 
-func TestFollowModesRequireOptInAndExplicitStart(t *testing.T) {
+func TestInAFollowModeOffHoldsUntilTheSourceReadsNoParty(t *testing.T) {
 	for _, mode := range followModes {
 		t.Run(mode, func(t *testing.T) {
 			b := &fakeBackend{}
-			m, _ := newManager(t, b)
+			m, store := newManager(t, b)
 			m.Apply(mode)
-			m.Apply("party-on")
-			eventually(t, func() bool { return m.Snapshot().Phase == "off" })
+			m.Event(mode, "party-on")
+			if s := settled(t, m); s.Phase != "off" || b.count() != 0 {
+				t.Fatalf("visuals started over Off during the party: %+v", s)
+			}
 			m.Apply("start")
 			eventually(t, func() bool { return m.Snapshot().Phase == "running" })
-			m.Apply("party-off")
+			m.Apply("stop")
+			if s := settled(t, m); s.Phase != "off" {
+				t.Fatalf("Stop left %+v", s)
+			}
+			if e := m.Event(mode, "party-off"); e != nil {
+				t.Fatal(e)
+			}
 			eventually(t, func() bool { return m.Snapshot().Phase == "waiting-for-party" })
-			m.Apply("party-on")
+			if v, e := store.Load(); e != nil || !v.Requested || v.ManualOff {
+				t.Fatalf("the end of the party left %+v, %v", v, e)
+			}
+			m.Event(mode, "party-on")
 			eventually(t, func() bool { return m.Snapshot().Phase == "running" })
+			if b.count() != 2 {
+				t.Fatalf("%d sessions, want one per party", b.count())
+			}
 		})
+	}
+}
+func TestAnOffAQuitLeftInAFollowModeEndsAtTheNextControllersFirstNoPartyReading(t *testing.T) {
+	for _, mode := range followModes {
+		for _, first := range []string{"party-off", "party-on"} {
+			t.Run(mode+" "+first, func(t *testing.T) {
+				store := FileStore{Path: filepath.Join(t.TempDir(), "intent.json")}
+				if e := store.Save(Intent{Version: 1, Mode: mode, ManualOff: true}); e != nil {
+					t.Fatal(e)
+				}
+				b := &fakeBackend{}
+				m, e := New(store, b, nil)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer m.Close()
+				m.Apply("restore")
+				m.Event(mode, first)
+				if s := settled(t, m); b.count() != 0 || (first == "party-on") != (s.Phase == "off") {
+					t.Fatalf("after %s: %+v, %d sessions", first, s, b.count())
+				}
+				m.Event(mode, "party-off")
+				eventually(t, func() bool { return m.Snapshot().Phase == "waiting-for-party" })
+				m.Event(mode, "party-on")
+				eventually(t, func() bool { return m.Snapshot().Phase == "running" })
+			})
+		}
+	}
+}
+func TestInManualNoPartyLeavesOff(t *testing.T) {
+	b := &fakeBackend{}
+	m, store := newManager(t, b)
+	m.Apply("party-on")
+	m.Apply("party-off")
+	if s := settled(t, m); s.Phase != "off" || b.count() != 0 {
+		t.Fatalf("Manual left Off: %+v", s)
+	}
+	if v, e := store.Load(); e != nil || v.Requested || !v.ManualOff {
+		t.Fatalf("the store holds %+v, %v", v, e)
+	}
+}
+func TestASwitchToManualKeepsRunningVisualsAndOtherwiseRecordsOff(t *testing.T) {
+	b := &fakeBackend{}
+	m, store := newManager(t, b)
+	m.Apply("follow-lightshow")
+	m.Apply("start")
+	eventually(t, func() bool { return m.Snapshot().Phase == "waiting-for-party" })
+	m.Apply("manual")
+	if s := settled(t, m); s.Phase != "off" || b.count() != 0 {
+		t.Fatalf("switching to Manual opened the visuals: %+v, %d sessions", s, b.count())
+	}
+	if v, e := store.Load(); e != nil || v.Requested || !v.ManualOff {
+		t.Fatalf("the store holds %+v, %v", v, e)
+	}
+	m.Apply("follow-party")
+	m.Apply("start")
+	m.Event("follow-party", "party-on")
+	eventually(t, func() bool { return m.Snapshot().Phase == "running" })
+	m.Apply("manual")
+	if s := settled(t, m); s.Phase != "running" || b.count() != 1 {
+		t.Fatalf("switching to Manual ended the running visuals: %+v, %d sessions", s, b.count())
 	}
 }
 func TestCorruptStateFailsClosed(t *testing.T) {
@@ -288,7 +363,7 @@ func TestCloseEndsTheSessionAndKeepsTheIntent(t *testing.T) {
 }
 func TestAnOffThatCouldNotBeSavedIsSavedLater(t *testing.T) {
 	for name, later := range map[string]func(*Manager){
-		"by the next command": func(m *Manager) { m.Apply("party-off") },
+		"by the next command": func(m *Manager) { m.Apply("party-on") },
 		"by Close":            func(m *Manager) { m.Close() },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -430,7 +505,7 @@ func TestAnOffStillOwedIsSaidUntilItIsSaved(t *testing.T) {
 	if e := m.Apply("manual"); e == nil || m.Snapshot().Intent.Mode != "follow-party" {
 		t.Fatalf("a mode that could not be saved was taken: %v, %+v", e, m.Snapshot().Intent)
 	}
-	if e := m.Apply("party-off"); e != nil {
+	if e := m.Apply("party-on"); e != nil {
 		t.Fatalf("a party event was refused over the Off still owed: %v", e)
 	}
 	owed("a party event")
@@ -442,6 +517,23 @@ func TestAnOffStillOwedIsSaidUntilItIsSaved(t *testing.T) {
 		t.Fatalf("the Off, now saved, is shown as %q %q", s.Phase, s.Reason)
 	}
 	if v, e := store.Load(); e != nil || !v.ManualOff || v.Requested || v.Mode != "follow-party" {
+		t.Fatalf("the store holds %+v, %v", v, e)
+	}
+}
+
+func TestTheEndOfThePartySettlesAnOffStillOwed(t *testing.T) {
+	m, store := owedOff(t)
+	if e := m.Apply("party-off"); e != nil {
+		t.Fatalf("the end of the party was refused over the Off still owed: %v", e)
+	}
+	if s := settled(t, m); s.Phase != "waiting-for-party" || s.Reason != "" {
+		t.Fatalf("after the party the Off is still shown as owed: %q %q", s.Phase, s.Reason)
+	}
+	store.fail = false
+	if e := m.Close(); e != nil {
+		t.Fatal(e)
+	}
+	if v, e := store.Load(); e != nil || !v.Requested || v.ManualOff {
 		t.Fatalf("the store holds %+v, %v", v, e)
 	}
 }

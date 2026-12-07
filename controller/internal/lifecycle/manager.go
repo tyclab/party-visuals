@@ -165,13 +165,22 @@ func (m *Manager) apply(command, reason string, expectedGeneration uint64, forMo
 		if !Follows(from) {
 			from = m.partyBy
 		}
-		if Follows(command) && Follows(from) && command != from && next.Phase != "running" && next.Phase != "starting" {
+		idle := next.Phase != "running" && next.Phase != "starting"
+		if Follows(command) && Follows(from) && command != from && idle {
 			next.Party = false
+		}
+		// Manual starts nothing by itself: it keeps running visuals, otherwise it begins Off.
+		if command == "manual" && Follows(next.Intent.Mode) && idle {
+			next.Intent.Requested, next.Intent.ManualOff = false, true
 		}
 		next.Intent.Mode = command
 	case "party-on", "party-off":
 		next.Party = command == "party-on"
 		m.partyBy = forMode
+		// In a follow mode an Off lasts until the party ends: no party is a Start for the next one.
+		if !next.Party && Follows(next.Intent.Mode) {
+			next.Intent.Requested, next.Intent.ManualOff = true, false
+		}
 	case "suspend":
 		next.Suspended = true
 	case "resume":

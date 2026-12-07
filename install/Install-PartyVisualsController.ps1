@@ -219,18 +219,19 @@ function Wait-ControllerReady([string] $Exe) {
         try { $ErrorActionPreference = 'Continue'; $result = & $Exe --root $StateRoot status 2>$null; $resultCode = $LASTEXITCODE } finally { $ErrorActionPreference = $priorErrorPreference }
         if ($resultCode -eq 0) {
             $status = ($result -join [Environment]::NewLine) | ConvertFrom-Json
-            if ($status.state.phase -eq 'off' -and $status.state.intent.manualOff) { return }
+            # A follow mode's first no-party reading may already have ended the Off.
+            if (($status.state.phase -eq 'off' -and $status.state.intent.manualOff) -or $status.state.phase -eq 'waiting-for-party') { return }
         }
         Start-Sleep -Milliseconds 250
     } while ([datetime]::UtcNow -lt $until)
-    throw 'Controller did not become reachable and Off; legacy owners remain disabled. Retry Cutover after resolving the controller, or Rollback.'
+    throw 'Controller did not become reachable without visuals; legacy owners remain disabled. Retry Cutover after resolving the controller, or Rollback.'
 }
 function Cutover-Controller($Journal) {
     Test-ControllerBinary $Journal.exe (Split-Path -Parent $Journal.config)
     $guard = Stop-RunningController 'The running controller has not stopped; its task stays disabled. Stop it, then retry Cutover.'
     try {
     Save-ControllerJson (Join-Path $StateRoot 'config.json') (Get-Content -LiteralPath $Journal.config -Raw | ConvertFrom-Json)
-    # Visuals begin Off: the new controller keeps a Start that a follow mode had.
+    # Visuals begin Off; a follow mode follows again from its source's first no-party reading.
     Save-ControllerOff
     foreach ($record in $Journal.tasks) {
         $task = Get-ScheduledTask -TaskName $record.name -ErrorAction SilentlyContinue
