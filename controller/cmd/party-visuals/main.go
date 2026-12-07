@@ -131,7 +131,7 @@ func invoke(root, command string) error {
 func menu(root string) error {
 	in := bufio.NewScanner(os.Stdin)
 	for {
-		fmt.Fprintln(os.Stderr, "\nParty Visuals\n1 Start visuals\n2 Stop visuals\n3 Status / diagnostics\n4 Open Music Assistant controls\n5 Manual mode\n6 Follow Party (Start enables following)\n7 Follow Lightshow (Start enables following)\n0 Close menu\nClosing this menu leaves visuals running.")
+		fmt.Fprintln(os.Stderr, "\nParty Visuals\n1 Start visuals\n2 Stop visuals\n3 Status / diagnostics\n4 Open Music Assistant controls\n5 Manual mode\n6 Follow Party\n7 Follow Lightshow\n0 Close menu\nClosing this menu leaves visuals running.")
 		if !in.Scan() {
 			return in.Err()
 		}

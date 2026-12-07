@@ -65,6 +65,10 @@ try {
     $fakeScheduler = New-Object psobject | Add-Member -PassThru -MemberType ScriptMethod -Name Connect -Value { } | Add-Member -PassThru -MemberType ScriptMethod -Name GetFolder -Value { param($folder) $fakeFolder }
     Start-ControllerTask $fakeScheduler
     Check 'the controller task is started in the Windows session of whoever runs the installer' ($script:asked -eq $ControllerTask -and $script:run.Count -eq 2 -and $script:run[0] -eq 4 -and $script:run[1] -eq [Diagnostics.Process]::GetCurrentProcess().SessionId)
+    function Get-FakeControllerStatus { $global:LASTEXITCODE = 0; '{"state":{"phase":"waiting-for-party","intent":{"mode":"follow-lightshow","manualOff":false,"requested":true}}}' }
+    $ready = $false
+    try { Wait-ControllerReady 'Get-FakeControllerStatus'; $ready = $true } catch { }
+    Check 'a follow mode whose source already read no party counts as ready: it runs no visuals' $ready
     $script:events = @()
     function Test-ControllerBinary($Exe) { $script:events += 'check' }
     function Register-ControllerTask($Exe) { $script:events += 'register'; $guard = Enter-ControllerOwnership; $guard.Dispose() }

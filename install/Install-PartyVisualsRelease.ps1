@@ -162,7 +162,7 @@ function Invoke-ReleaseInstall {
         Write-Host "Activate it with: powershell -NoProfile -ExecutionPolicy Bypass -File `"$installer`" -Action Cutover"
     }
     $exe = Join-Path $Root ('controller\releases\' + $hash.Substring(0, 12) + '\party-visuals.exe')
-    Write-Host "Use: & `"$exe`" start|stop|status --json|menu, or the tray icon. Visuals stay Off until Start."
+    Write-Host "Use: & `"$exe`" start|stop|status --json|menu, or the tray icon. Visuals stay Off until Start, in a follow mode until its source reads no party."
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }

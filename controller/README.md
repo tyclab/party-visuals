@@ -3,7 +3,8 @@
 `party-visuals.exe` owns one session of NodeCG, the visuals Chrome window and the capture helper,
 and starts or stops it from the tray, a menu, the command line or its login task.
 
-- Manual Off holds across sleep, unlock, sign-in and restarts until Start.
+- Off holds across sleep, unlock, sign-in and restarts until Start; in a follow mode only until its
+  source reads no party.
 - Nothing the controller does arms the rig, releases Freeze or Blackout, or stops music.
 - OpenRGB is shared and only read: Stop never ends it or writes a lighting mode.
 - The tray uses tycswap's native tray adapter (a Go dependency); it does not run tycswap or need WSL.
@@ -28,13 +29,15 @@ source and result, and every change of phase, mode or intent with its reason.
 
 | Mode | Visuals run |
 | --- | --- |
-| Manual | after Start, until Stop; after a restart it begins Off |
-| Follow Party | after Start, while `partyEntity` equals `partyValue` |
-| Follow Lightshow | after Start, while `lightshowEntity` equals `lightshowValue` |
+| Manual | after Start, until Stop; after a restart it begins Off, and a switch to it keeps running visuals and otherwise begins Off |
+| Follow Party | while `partyEntity` equals `partyValue` |
+| Follow Lightshow | while `lightshowEntity` equals `lightshowValue` |
 
-Stop overrides every later reading. A follow mode keeps its Start across restarts and acts on the
-source's first reading; switching between follow modes changes nothing until the new mode's first
-reading. Home Assistant is polled with these `config.json` keys:
+In a follow mode Stop holds for the rest of the party, Start brings the visuals back within it, and
+the source's next reading of no party ends the Off, also one left by a quit, a restart or an update.
+To keep the visuals off across parties, choose Manual. A follow mode keeps its Start across restarts
+and acts on the source's first reading; switching between follow modes changes nothing until the new
+mode's first reading. Home Assistant is polled with these `config.json` keys:
 
 ```json
 "homeAssistantUrl": "https://ha.example.invalid:8123",
@@ -90,8 +93,8 @@ Without `preferredDisplay`, Chrome opens the visuals where they were last closed
 ## Keeping the controller running
 
 The **PartyVisuals Controller** task starts the controller at sign-in and again every minute while
-none runs. So **Stop visuals and quit** ends it for at most a minute, with the visuals Off. To keep
-it closed, run `Disable-ScheduledTask -TaskName 'PartyVisuals Controller'` first, then quit.
+none runs. So **Stop visuals and quit** ends it for at most a minute, with the visuals Off (in a
+follow mode until its source reads no party). To keep it closed, run `Disable-ScheduledTask -TaskName 'PartyVisuals Controller'` first, then quit.
 
 If Off cannot be saved to `intent.json`, Stop still stops the visuals and reports the error; in a
 follow mode the quit is then refused, since a restarted controller would resume the Start.
@@ -139,11 +142,11 @@ $t = 'vX.Y.Z'; $f = "$env:TEMP\Install-PartyVisualsRelease.ps1"; [Net.ServicePoi
 2. Without a `config.json` it asks for the Music Assistant address and player id; `-LiveAudio`
    uses the live-audio page instead, `-MusicAssistantUrl` and `-Player` answer the prompts.
 3. It stages the controller. Add `-Cutover` to activate it in the same run: the old tasks are
-   disabled, and the new controller must answer Off within 30 seconds. Visuals begin Off.
+   disabled, and the new controller must answer within 30 seconds, running no visuals. Visuals begin Off.
 4. With Music Assistant's page, sign in to Music Assistant once in the dedicated browser window.
 
-To update, run the line again with the new tag and `-Cutover`; visuals begin Off, also in a follow
-mode, so Start them again. To change the configuration, edit a copy of
+To update, run the line again with the new tag and `-Cutover`; visuals begin Off, and a follow mode
+follows again once its source reads no party. To change the configuration, edit a copy of
 `%LOCALAPPDATA%\PartyVisuals\controller\config.json` and add `-ConfigPath <copy>`; Stage
 validates it before anything changes. A failed cutover is run again once the cause is fixed. Releases up to v0.1.5
 do not know Follow Lightshow, `preferredDisplay` or `displayPowerEntity`: before going back to one,
