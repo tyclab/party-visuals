@@ -157,7 +157,10 @@ func (m *Manager) apply(command, reason string, expectedGeneration uint64, forMo
 	case "start":
 		next.Intent.Requested, next.Intent.ManualOff = true, false
 	case "stop":
-		next.Intent.Requested, next.Intent.ManualOff = false, true
+		// A follow mode's Off ends with the party, so with no party on there is none to record.
+		if !Follows(next.Intent.Mode) || next.Party {
+			next.Intent.Requested, next.Intent.ManualOff = false, true
+		}
 	case "manual", "follow-party", "follow-lightshow":
 		// The party state came from the other source, also by way of Manual:
 		// only a session that runs or starts keeps it until the new one reads.
@@ -209,7 +212,7 @@ func (m *Manager) apply(command, reason string, expectedGeneration uint64, forMo
 		}
 	}
 	next.Reason = reason
-	if next == m.state && (m.partyBy == by || m.wants(next) == previousWant) && command != "restore" && !(command == "start" && m.state.Phase == "attention") {
+	if next == m.state && (m.partyBy == by || m.wants(next) == previousWant) && command != "restore" && !((command == "start" || command == "stop") && m.state.Phase == "attention") {
 		m.mu.Unlock()
 		return persistenceError
 	}

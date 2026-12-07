@@ -425,7 +425,7 @@ func followSource(c worker.Config, event func(mode, command string) error, logf 
 }
 
 func trayItems(s lifecycle.Status, lines []string) []tray.Item {
-	items := []tray.Item{{Title: "Party Visuals · " + s.Phase, Disabled: true}, {Title: s.Reason, Disabled: true}, {ID: "start", Title: "Start visuals", Disabled: s.Phase == "starting" || s.Phase == "running"}, {ID: "stop", Title: "Stop visuals"}, {Separator: true}}
+	items := []tray.Item{{Title: "Party Visuals · " + s.Phase, Disabled: true}, {Title: s.Reason, Disabled: true}, {ID: "start", Title: "Start visuals", Disabled: s.Phase == "starting" || s.Phase == "running"}, {ID: "stop", Title: "Stop visuals", Disabled: s.Phase == "off" || s.Phase == "waiting-for-party"}, {Separator: true}}
 	for _, line := range lines {
 		items = append(items, tray.Item{Title: line, Disabled: true})
 	}

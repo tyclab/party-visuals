@@ -157,6 +157,16 @@ func TestTheTrayOffersAndChecksEachMode(t *testing.T) {
 	}
 }
 
+func TestTheTrayOffersStopOnlyWithSomethingToStop(t *testing.T) {
+	for phase, offered := range map[string]bool{"off": false, "waiting-for-party": false, "starting": true, "running": true, "stopping": true, "suspended": true, "attention": true} {
+		for _, item := range trayItems(lifecycle.Status{Phase: phase, Intent: lifecycle.Intent{Mode: "follow-lightshow"}}, nil) {
+			if item.ID == "stop" && item.Disabled == offered {
+				t.Fatalf("in %s Stop is offered: %v", phase, !item.Disabled)
+			}
+		}
+	}
+}
+
 func TestTheInteractiveMenuSendsEachMode(t *testing.T) {
 	root := t.TempDir()
 	var mu sync.Mutex
@@ -538,6 +548,7 @@ func TestAnOffThatCloseCouldNotSaveIsNamedInControllerLog(t *testing.T) {
 	}
 	m.Apply("follow-party")
 	m.Apply("start")
+	m.Apply("party-on")
 	store.refuse = true
 	if e = m.Apply("stop"); e == nil {
 		t.Fatal("failed save reported success")

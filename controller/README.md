@@ -35,6 +35,7 @@ source and result, and every change of phase, mode or intent with its reason.
 
 In a follow mode Stop holds for the rest of the party, Start brings the visuals back within it, and
 the source's next reading of no party ends the Off, also one left by a quit, a restart or an update.
+With no party on, Stop records nothing; the tray offers it only while there is something to stop.
 To keep the visuals off across parties, choose Manual. A follow mode keeps its Start across restarts
 and acts on the source's first reading; switching between follow modes changes nothing until the new
 mode's first reading. Home Assistant is polled with these `config.json` keys:
