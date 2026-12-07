@@ -92,7 +92,7 @@ func TestOffSurvivesTriggersAndNewOwner(t *testing.T) {
 	m.Apply("start")
 	eventually(t, func() bool { return m.Snapshot().Phase == "running" })
 	m.Apply("stop")
-	for _, c := range []string{"suspend", "resume", "party-on", "follow-party", "follow-lightshow", "restore"} {
+	for _, c := range []string{"suspend", "resume", "party-on", "manual", "restore"} {
 		if e := m.Apply(c); e != nil {
 			t.Fatal(e)
 		}
@@ -199,14 +199,11 @@ func TestInAFollowModeOffHoldsUntilTheSourceReadsNoParty(t *testing.T) {
 			m, store := newManager(t, b)
 			m.Apply(mode)
 			m.Event(mode, "party-on")
-			if s := settled(t, m); s.Phase != "off" || b.count() != 0 {
-				t.Fatalf("visuals started over Off during the party: %+v", s)
-			}
-			m.Apply("start")
 			eventually(t, func() bool { return m.Snapshot().Phase == "running" })
 			m.Apply("stop")
-			if s := settled(t, m); s.Phase != "off" {
-				t.Fatalf("Stop left %+v", s)
+			m.Event(mode, "party-on")
+			if s := settled(t, m); s.Phase != "off" || b.count() != 1 {
+				t.Fatalf("Stop did not hold for the rest of the party: %+v, %d sessions", s, b.count())
 			}
 			if e := m.Event(mode, "party-off"); e != nil {
 				t.Fatal(e)
@@ -219,6 +216,32 @@ func TestInAFollowModeOffHoldsUntilTheSourceReadsNoParty(t *testing.T) {
 			eventually(t, func() bool { return m.Snapshot().Phase == "running" })
 			if b.count() != 2 {
 				t.Fatalf("%d sessions, want one per party", b.count())
+			}
+		})
+	}
+}
+func TestSelectingAFollowModeIsItsStart(t *testing.T) {
+	for _, mode := range followModes {
+		t.Run(mode, func(t *testing.T) {
+			b := &fakeBackend{}
+			m, store := newManager(t, b)
+			m.Apply(mode)
+			if s := settled(t, m); s.Phase != "waiting-for-party" || b.count() != 0 {
+				t.Fatalf("selecting %s left %+v, %d sessions", mode, s, b.count())
+			}
+			if v, e := store.Load(); e != nil || !v.Requested || v.ManualOff || v.Mode != mode {
+				t.Fatalf("the store holds %+v, %v", v, e)
+			}
+			m.Event(mode, "party-on")
+			eventually(t, func() bool { return m.Snapshot().Phase == "running" })
+			m.Apply("stop")
+			if s := settled(t, m); s.Phase != "off" {
+				t.Fatalf("Stop left %+v", s)
+			}
+			m.Apply(mode)
+			eventually(t, func() bool { return m.Snapshot().Phase == "running" })
+			if b.count() != 2 {
+				t.Fatalf("selecting %s again during the party made %d sessions", mode, b.count())
 			}
 		})
 	}
@@ -847,7 +870,7 @@ func TestNoStateChangeButStartSweeps(t *testing.T) {
 	m.Apply("stop")
 	eventually(t, settled)
 	b.restore()
-	for _, c := range []string{"stop", "suspend", "resume", "follow-party", "party-on", "party-off", "manual", "stop"} {
+	for _, c := range []string{"stop", "suspend", "resume", "party-on", "party-off", "manual", "stop"} {
 		if e := m.Apply(c); e != nil {
 			t.Fatalf("%s: %v", c, e)
 		}

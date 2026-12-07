@@ -16,7 +16,7 @@ and starts or stops it from the tray, a menu, the command line or its login task
 | `party-visuals app` · `menu` | the tray (what the login task runs) · an interactive menu |
 | `party-visuals start` · `stop` · `show` | start the visuals · stop them and record Off · open `visualizerUrl` |
 | `party-visuals status` · `diagnostics` | everything as JSON · the phase and the tray's diagnostic lines |
-| `party-visuals mode manual` · `follow-party` · `follow-lightshow` | choose the mode |
+| `party-visuals mode manual` · `follow-party` · `follow-lightshow` | choose the mode; choosing a follow mode is its Start |
 | `party-visuals party on` · `off` | set the followed state by hand until the source next changes |
 | `party-visuals check` | validate the folder's `config.json` and `intent.json` without starting anything |
 | `party-visuals quit` · `version` | end the controller · print its version |
@@ -33,7 +33,8 @@ source and result, and every change of phase, mode or intent with its reason.
 | Follow Party | while `partyEntity` equals `partyValue` |
 | Follow Lightshow | while `lightshowEntity` equals `lightshowValue` |
 
-In a follow mode Stop holds for the rest of the party, Start brings the visuals back within it, and
+Choosing a follow mode is its Start, also during a party. In a follow mode Stop holds for the rest of
+the party, Start or choosing the mode again brings the visuals back within it, and
 the source's next reading of no party ends the Off, also one left by a quit, a restart or an update.
 With no party on, Stop records nothing; the tray offers it only while there is something to stop.
 To keep the visuals off across parties, choose Manual. A follow mode keeps its Start across restarts
