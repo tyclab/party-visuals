@@ -172,8 +172,11 @@ func (m *Manager) apply(command, reason string, expectedGeneration uint64, forMo
 		if Follows(command) && Follows(from) && command != from && idle {
 			next.Party = false
 		}
-		// Manual starts nothing by itself: it keeps running visuals, otherwise it begins Off.
-		if command == "manual" && Follows(next.Intent.Mode) && idle {
+		// Selecting a follow mode is its Start. Manual starts nothing by itself:
+		// it keeps running visuals, otherwise it begins Off.
+		if Follows(command) {
+			next.Intent.Requested, next.Intent.ManualOff = true, false
+		} else if Follows(next.Intent.Mode) && idle {
 			next.Intent.Requested, next.Intent.ManualOff = false, true
 		}
 		next.Intent.Mode = command
