@@ -252,7 +252,7 @@ function Cutover-Controller($Journal) {
     Start-ControllerTask (New-Object -ComObject Schedule.Service)
     Wait-ControllerReady $Journal.exe
     $Journal.phase = 'active'; Save-ControllerJson $JournalPath $Journal
-    Write-Host 'Controller activated. Start visuals explicitly from the tray or CLI; rig controls were not changed.'
+    Write-Host 'Controller activated with visuals Off; Start them from the tray or CLI, a follow mode follows again once its source reads no party. Rig controls were not changed.'
 }
 function Rollback-Controller($Journal) {
     $guard = Stop-RunningController 'New owner has not stopped; prior supervisors remain disabled.'
