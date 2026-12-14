@@ -12,12 +12,17 @@ import (
 	"unsafe"
 )
 
+// replacedOutput keeps the files releaseAppConsole replaces from being collected,
+// which would close their handles: FreeConsole has freed those for reuse by then.
+var replacedOutput [2]*os.File
+
 // releaseAppConsole sends the controller's output to log and frees a console
 // only it is on. The Go runtime prints a crash to the standard error handle,
 // not to os.Stderr, so that handle becomes log as well, and the report names
 // every goroutine. The handle is a duplicate that stays open: log closes
 // before the process ends, and a late report must not reach what takes its place.
 func releaseAppConsole(log *os.File) error {
+	replacedOutput = [2]*os.File{os.Stdout, os.Stderr}
 	os.Stdout, os.Stderr = log, log
 	debug.SetTraceback("all")
 	dll := windows.NewLazySystemDLL("kernel32.dll")

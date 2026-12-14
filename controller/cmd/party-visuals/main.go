@@ -372,9 +372,9 @@ func startManager(ctx context.Context, root string, backend lifecycle.Backend, c
 	return m, ended, nil
 }
 
-// systemEvents suspends visuals for sleep and reopens them settle after a wake
-// or display change. Only those events restart the wait: the tray also sends
-// session events (lock, unlock, connect), and one must not cancel the resume.
+// systemEvents suspends visuals for sleep and a display change, and reopens them
+// settle after the display change or once someone is back: a wake alone is no
+// one, so a sign-in (unlock, connect) ends a suspend, and does nothing else.
 // manager is read at each event: the tray needs the handler before it exists.
 func systemEvents(ctx context.Context, manager func() *lifecycle.Manager, settle time.Duration) func(string) {
 	var mu sync.Mutex
@@ -390,8 +390,8 @@ func systemEvents(ctx context.Context, manager func() *lifecycle.Manager, settle
 		case tray.EventSuspend, tray.EventResumeAutomatic:
 			next()
 			manager().Apply("suspend")
-		case tray.EventResume, tray.EventDisplayChange:
-			if event == tray.EventDisplayChange && manager().Snapshot().Suspended {
+		case tray.EventResume, tray.EventDisplayChange, tray.EventUnlock, tray.EventConsoleConnect, tray.EventRemoteConnect:
+			if event != tray.EventResume && manager().Snapshot().Suspended == (event == tray.EventDisplayChange) {
 				return
 			}
 			generation := next()

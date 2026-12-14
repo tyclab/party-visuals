@@ -5,6 +5,7 @@ and starts or stops it from the tray, a menu, the command line or its login task
 
 - Off holds across sleep, unlock, sign-in and restarts until Start; in a follow mode only until its
   source reads no party.
+- Sleep closes the visuals. A wake alone does not reopen them; signing in does.
 - Nothing the controller does arms the rig, releases Freeze or Blackout, or stops music.
 - OpenRGB is shared and only read: Stop never ends it or writes a lighting mode.
 - The tray uses tycswap's native tray adapter (a Go dependency); it does not run tycswap or need WSL.
