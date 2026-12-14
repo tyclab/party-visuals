@@ -250,7 +250,7 @@ func serve(root string, c worker.Config, logger *controllerLog) error {
 			return m.Apply(command)
 		}
 	}
-	systemEvent := systemEvents(ctx, func() bool { return m.Snapshot().Suspended }, m.Apply, 2*time.Second)
+	systemEvent := systemEvents(ctx, func() *lifecycle.Manager { return m }, 2*time.Second)
 	trayCommand := logger.command("tray", command)
 	t, e = tray.New(icon(), tray.Options{Name: "Party Visuals", Identifier: "io.tyclab.partyvisuals.controller", Tooltip: "Party Visuals", OnClick: func(c string) {
 		go func() {
@@ -375,7 +375,8 @@ func startManager(ctx context.Context, root string, backend lifecycle.Backend, c
 // systemEvents suspends visuals for sleep and reopens them settle after a wake
 // or display change. Only those events restart the wait: the tray also sends
 // session events (lock, unlock, connect), and one must not cancel the resume.
-func systemEvents(ctx context.Context, suspended func() bool, apply func(string) error, settle time.Duration) func(string) {
+// manager is read at each event: the tray needs the handler before it exists.
+func systemEvents(ctx context.Context, manager func() *lifecycle.Manager, settle time.Duration) func(string) {
 	var mu sync.Mutex
 	var latest uint64
 	next := func() uint64 {
@@ -388,21 +389,21 @@ func systemEvents(ctx context.Context, suspended func() bool, apply func(string)
 		switch event {
 		case tray.EventSuspend, tray.EventResumeAutomatic:
 			next()
-			apply("suspend")
+			manager().Apply("suspend")
 		case tray.EventResume, tray.EventDisplayChange:
-			if event == tray.EventDisplayChange && suspended() {
+			if event == tray.EventDisplayChange && manager().Snapshot().Suspended {
 				return
 			}
 			generation := next()
 			go func() {
-				apply("suspend")
+				manager().Apply("suspend")
 				select {
 				case <-ctx.Done():
 				case <-time.After(settle):
 					mu.Lock()
 					defer mu.Unlock()
 					if latest == generation {
-						apply("resume")
+						manager().Apply("resume")
 					}
 				}
 			}()

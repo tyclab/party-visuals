@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -469,20 +468,24 @@ func TestOnlySleepKeepsADisplayChangeFromResuming(t *testing.T) {
 	} {
 		t.Run(second, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				var suspended atomic.Bool
-				event := systemEvents(t.Context(), suspended.Load, func(command string) error {
-					suspended.Store(command == "suspend")
-					return nil
-				}, 2*time.Second)
+				// As in serve: the handler exists before the manager.
+				var m *lifecycle.Manager
+				event := systemEvents(t.Context(), func() *lifecycle.Manager { return m }, 2*time.Second)
+				var e error
+				m, e = lifecycle.New(lifecycle.FileStore{Path: filepath.Join(t.TempDir(), "intent.json")}, &restoredWindows{}, nil)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer m.Close()
 				event(tray.EventDisplayChange)
 				time.Sleep(time.Second)
-				if !suspended.Load() {
+				if !m.Snapshot().Suspended {
 					t.Fatal("a display change did not suspend")
 				}
 				event(second)
 				time.Sleep(5 * time.Second)
-				if suspended.Load() != staysSuspended {
-					t.Fatalf("suspended = %v after a display change and %s", suspended.Load(), second)
+				if got := m.Snapshot().Suspended; got != staysSuspended {
+					t.Fatalf("suspended = %v after a display change and %s", got, second)
 				}
 			})
 		})
