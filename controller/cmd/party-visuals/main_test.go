@@ -10,6 +10,7 @@ import (
 	"github.com/tyclab/party-visuals/controller/internal/owner"
 	"github.com/tyclab/party-visuals/controller/internal/partysource"
 	"github.com/tyclab/party-visuals/controller/internal/worker"
+	"github.com/tyclab/tycswap/desktop/tray"
 	"io"
 	"log"
 	"net/http"
@@ -18,7 +19,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -454,6 +457,35 @@ func eventually(t *testing.T, f func() bool) {
 		if time.Now().After(end) {
 			t.Fatal("condition did not settle")
 		}
+	}
+}
+
+func TestOnlySleepKeepsADisplayChangeFromResuming(t *testing.T) {
+	for second, staysSuspended := range map[string]bool{
+		tray.EventRemoteConnect: false, tray.EventRemoteDisconnect: false,
+		tray.EventConsoleConnect: false, tray.EventConsoleDisconnect: false,
+		tray.EventLock: false, tray.EventUnlock: false, tray.EventDisplayChange: false,
+		tray.EventResume: false, tray.EventSuspend: true, tray.EventResumeAutomatic: true,
+	} {
+		t.Run(second, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var suspended atomic.Bool
+				event := systemEvents(t.Context(), suspended.Load, func(command string) error {
+					suspended.Store(command == "suspend")
+					return nil
+				}, 2*time.Second)
+				event(tray.EventDisplayChange)
+				time.Sleep(time.Second)
+				if !suspended.Load() {
+					t.Fatal("a display change did not suspend")
+				}
+				event(second)
+				time.Sleep(5 * time.Second)
+				if suspended.Load() != staysSuspended {
+					t.Fatalf("suspended = %v after a display change and %s", suspended.Load(), second)
+				}
+			})
+		})
 	}
 }
 
