@@ -492,6 +492,57 @@ func TestOnlySleepKeepsADisplayChangeFromResuming(t *testing.T) {
 	}
 }
 
+func TestASignInReopensVisualsAfterSleepAndAWakeAloneDoesNot(t *testing.T) {
+	for back, reopens := range map[string]bool{
+		tray.EventUnlock: true, tray.EventConsoleConnect: true, tray.EventRemoteConnect: true, tray.EventResume: true,
+		tray.EventLock: false, tray.EventRemoteDisconnect: false, tray.EventDisplayChange: false,
+	} {
+		t.Run(back, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var m *lifecycle.Manager
+				event := systemEvents(t.Context(), func() *lifecycle.Manager { return m }, 2*time.Second)
+				var e error
+				m, e = lifecycle.New(lifecycle.FileStore{Path: filepath.Join(t.TempDir(), "intent.json")}, &restoredWindows{}, nil)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer m.Close()
+				event(tray.EventSuspend)
+				event(tray.EventResumeAutomatic)
+				time.Sleep(time.Hour)
+				if !m.Snapshot().Suspended {
+					t.Fatal("a wake with nobody back ended the suspend")
+				}
+				event(back)
+				time.Sleep(5 * time.Second)
+				if got := !m.Snapshot().Suspended; got != reopens {
+					t.Fatalf("reopened = %v after a wake and %s", got, back)
+				}
+			})
+		})
+	}
+}
+
+func TestASignInLeavesOpenVisualsAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var m *lifecycle.Manager
+		event := systemEvents(t.Context(), func() *lifecycle.Manager { return m }, 2*time.Second)
+		var e error
+		m, e = lifecycle.New(lifecycle.FileStore{Path: filepath.Join(t.TempDir(), "intent.json")}, &restoredWindows{}, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer m.Close()
+		for _, signIn := range []string{tray.EventUnlock, tray.EventConsoleConnect, tray.EventRemoteConnect} {
+			event(signIn)
+			time.Sleep(time.Second)
+			if m.Snapshot().Suspended {
+				t.Fatalf("%s closed visuals that were not suspended", signIn)
+			}
+		}
+	})
+}
+
 func TestAControllerThatEndsOnAnErrorSaysWhyInControllerLog(t *testing.T) {
 	saved := detach
 	detach = func(*os.File) error { return nil }
