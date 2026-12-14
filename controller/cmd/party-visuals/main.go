@@ -207,8 +207,6 @@ func serve(root string, c worker.Config, logger *controllerLog) error {
 	var e error
 	var m *lifecycle.Manager
 	source := followSource(c, func(mode, command string) error { return m.Event(mode, command) }, logger.Printf)
-	var eventMu sync.Mutex
-	var eventGeneration uint64
 	var t tray.Tray
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -252,32 +250,7 @@ func serve(root string, c worker.Config, logger *controllerLog) error {
 			return m.Apply(command)
 		}
 	}
-	systemEvent := func(event string) {
-		if event == "display-change" && m.Snapshot().Suspended {
-			return
-		}
-		eventMu.Lock()
-		eventGeneration++
-		generation := eventGeneration
-		eventMu.Unlock()
-		switch event {
-		case "suspend", "resume-automatic":
-			m.Apply("suspend")
-		case "resume", "display-change":
-			go func() {
-				m.Apply("suspend")
-				select {
-				case <-ctx.Done():
-				case <-time.After(2 * time.Second):
-					eventMu.Lock()
-					if eventGeneration == generation {
-						m.Apply("resume")
-					}
-					eventMu.Unlock()
-				}
-			}()
-		}
-	}
+	systemEvent := systemEvents(ctx, func() bool { return m.Snapshot().Suspended }, m.Apply, 2*time.Second)
 	trayCommand := logger.command("tray", command)
 	t, e = tray.New(icon(), tray.Options{Name: "Party Visuals", Identifier: "io.tyclab.partyvisuals.controller", Tooltip: "Party Visuals", OnClick: func(c string) {
 		go func() {
@@ -397,6 +370,44 @@ func startManager(ctx context.Context, root string, backend lifecycle.Backend, c
 		}
 	}()
 	return m, ended, nil
+}
+
+// systemEvents suspends visuals for sleep and reopens them settle after a wake
+// or display change. Only those events restart the wait: the tray also sends
+// session events (lock, unlock, connect), and one must not cancel the resume.
+func systemEvents(ctx context.Context, suspended func() bool, apply func(string) error, settle time.Duration) func(string) {
+	var mu sync.Mutex
+	var latest uint64
+	next := func() uint64 {
+		mu.Lock()
+		defer mu.Unlock()
+		latest++
+		return latest
+	}
+	return func(event string) {
+		switch event {
+		case tray.EventSuspend, tray.EventResumeAutomatic:
+			next()
+			apply("suspend")
+		case tray.EventResume, tray.EventDisplayChange:
+			if event == tray.EventDisplayChange && suspended() {
+				return
+			}
+			generation := next()
+			go func() {
+				apply("suspend")
+				select {
+				case <-ctx.Done():
+				case <-time.After(settle):
+					mu.Lock()
+					defer mu.Unlock()
+					if latest == generation {
+						apply("resume")
+					}
+				}
+			}()
+		}
+	}
 }
 
 // reopenOnPower returns what runs after each display power reading: running
