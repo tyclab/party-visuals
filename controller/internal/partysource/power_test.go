@@ -177,7 +177,7 @@ func TestPowerIsUnknownUntilItsFirstReading(t *testing.T) {
 
 func TestPowerGoesByWindowsListAloneAfterARejectedToken(t *testing.T) {
 	for _, before := range []string{"on", "off"} {
-		r := newPowerRig(t, "example-token", reply{state: before}, reply{code: 403}, reply{state: "on"})
+		r := newPowerRig(t, "example-token", reply{state: before}, reply{code: 401}, reply{state: "on"})
 		if e := r.run(); e == nil {
 			t.Fatal("rejected token kept polling")
 		}
@@ -188,6 +188,26 @@ func TestPowerGoesByWindowsListAloneAfterARejectedToken(t *testing.T) {
 		if s := r.power.Status(); s.State != "refused" || !strings.Contains(s.Summary, "not polling: Home Assistant rejected the token") {
 			t.Fatalf("status %+v", s)
 		}
+	}
+}
+
+func TestPowerKeepsItsReadingThroughForbiddenAndRecovers(t *testing.T) {
+	r := newPowerRig(t, "example-token", reply{state: "on"}, reply{code: 403}, reply{code: 403}, reply{state: "on"})
+	if e := r.run(); e != nil {
+		t.Fatalf("403 stopped power polling: %v", e)
+	}
+	seen, waits, requests := r.snapshot()
+	if requests != 4 {
+		t.Fatalf("%d requests, want 4", requests)
+	}
+	if want := []string{"on", "on", "on", "on"}; !reflect.DeepEqual(seen, want) {
+		t.Fatalf("readings %v, want %v", seen, want)
+	}
+	if want := seconds(5, 10, 20, 5); !reflect.DeepEqual(waits, want) {
+		t.Fatalf("waits %v, want %v", waits, want)
+	}
+	if s := r.power.Status(); s.State != "polling" || s.Reading != "on" {
+		t.Fatalf("status %+v", s)
 	}
 }
 

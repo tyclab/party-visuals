@@ -273,7 +273,11 @@ func (s *Source) read(ctx context.Context, token, entity string) (string, error)
 		return "", e
 	}
 	defer res.Body.Close()
-	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+	// Only 401 means Home Assistant rejected the bearer token (and counts
+	// toward its IP ban). 403 is also what Home Assistant's IP ban middleware
+	// returns before checking auth, so a ban triggered by another client on
+	// this host backs off and recovers once lifted instead of stopping polling.
+	if res.StatusCode == http.StatusUnauthorized {
 		e = fmt.Errorf("%w (%s); fix the token file and restart the controller", errRejected, res.Status)
 		s.mu.Lock()
 		s.reject, s.refusal = e, e.Error()

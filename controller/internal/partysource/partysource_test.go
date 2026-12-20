@@ -343,7 +343,7 @@ func TestARejectedTokenStopsPollingForEveryTarget(t *testing.T) {
 	for i, target := range []Target{party, lightshow} {
 		other := []Target{party, lightshow}[1-i]
 		t.Run(target.Mode, func(t *testing.T) {
-			r := newRig(t, "example-token", reply{code: 403}, reply{state: "on"})
+			r := newRig(t, "example-token", reply{code: 401}, reply{state: "on"})
 			if e := r.follow(target.Mode); e == nil {
 				t.Fatal("a rejected token kept polling")
 			}
@@ -357,8 +357,32 @@ func TestARejectedTokenStopsPollingForEveryTarget(t *testing.T) {
 					t.Fatalf("%s: %+v", mode, s)
 				}
 			}
-			if !slices.Contains(r.logs, "Follow Party and Follow Lightshow: not polling Home Assistant: Home Assistant rejected the token (403 Forbidden); fix the token file and restart the controller") {
+			if !slices.Contains(r.logs, "Follow Party and Follow Lightshow: not polling Home Assistant: Home Assistant rejected the token (401 Unauthorized); fix the token file and restart the controller") {
 				t.Fatalf("logs %q", r.logs)
+			}
+		})
+	}
+}
+
+func TestForbiddenBacksOffAndRecovers(t *testing.T) {
+	for _, target := range []Target{party, lightshow} {
+		t.Run(target.Mode, func(t *testing.T) {
+			r := newRig(t, "example-token", reply{state: "off"}, reply{code: 403}, reply{code: 403}, reply{state: target.Value})
+			if e := r.follow(target.Mode); e != nil {
+				t.Fatalf("403 stopped polling: %v", e)
+			}
+			commands, waits, requests := r.snapshot()
+			if requests != 4 {
+				t.Fatalf("%d requests, want 4", requests)
+			}
+			if want := []string{"party-off", "party-on"}; !reflect.DeepEqual(commands, want) {
+				t.Fatalf("commands %v, want %v", commands, want)
+			}
+			if want := seconds(5, 10, 20, 5); !reflect.DeepEqual(waits, want) {
+				t.Fatalf("waits %v, want %v", waits, want)
+			}
+			if s := r.source.Status(target.Mode); s.State != "polling" || s.Value != target.Value {
+				t.Fatalf("status %+v", s)
 			}
 		})
 	}
