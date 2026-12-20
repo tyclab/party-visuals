@@ -59,8 +59,9 @@ mode's first reading. Home Assistant is polled with these `config.json` keys:
   user, SYSTEM or Administrators (a conditional entry for another account too; no DACL counts as
   Everyone), and logs that account.
 - Home Assistant counts every rejected token toward its IP ban: an empty token file sends nothing,
-  and a 401 or 403 stops all polling until the controller restarts. A failed reading keeps the
-  last state and retries, doubling the wait up to 60 s.
+  and a 401 stops all polling until the controller restarts. A failed reading (including 403,
+  which Home Assistant returns while an IP ban is in effect) keeps the last state and retries,
+  doubling the wait up to 60 s.
 - `partyPollMs` takes 1000 to 60000 and applies to both follow modes. `partyEntity`, `partyValue`
   and `lightshowValue` default to the values shown; `lightshowEntity` has no default.
 - Without these keys nothing polls and each follow mode waits for `party on`.
