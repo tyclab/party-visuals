@@ -88,11 +88,13 @@ Without `preferredDisplay`, Chrome opens the visuals where they were last closed
 - Windows keeps listing a TV that is off or in standby. `displayPowerEntity` (optional, needs
   `preferredDisplay` and the Home Assistant keys above) reads `off` and `standby` as off. The first
   reading counts at once; a change counts after it held 30 seconds.
-- With different scale factors on the screens, Chrome gets no position and opens where it was last
-  closed; the log says why.
-- A window moved by hand stays until the next open; to keep it there, leave `preferredDisplay` out.
+- With different scale factors on the screens, Chrome gets no position; the window is moved to the
+  chosen screen after it opens, and the log says why.
+- While `preferredDisplay` is set, a window moved by hand, taken out of fullscreen or minimized is
+  put back within about a second; to place it by hand, leave `preferredDisplay` out.
 - Each open logs `visuals open on <screen> (<monitor>, <size> at <position>): <reason>`; the tray
-  and `diagnostics` show it as `Display: …`.
+  and `diagnostics` show it as `Display: …`. A window that has not settled there for 15 seconds is
+  logged and shown once more, ending `; its window did not stay on that screen`.
 
 ## Keeping the controller running
 

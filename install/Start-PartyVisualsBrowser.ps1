@@ -125,7 +125,7 @@ public static class PartyBrowserNative {
  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out WindowRect rect);
  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out WindowRect rect, int size);
  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
- [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
+ [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
  static long WindowLong(IntPtr window, int index) {
   return IntPtr.Size == 8 ? GetWindowLongPtr64(window, index).ToInt64() : GetWindowLong32(window, index);
  }
@@ -192,10 +192,11 @@ public static class PartyBrowserNative {
  public static bool PlaceWindow(IntPtr window, int x, int y, int width, int height) {
   var previous = IntPtr.Zero;
   try { previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
-  // 0x34: SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED.
+  // 0x4034: SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS. Both calls post to
+  // the window's own thread and return, so a browser that hangs cannot stall the caller's loop.
   try {
-   if (IsIconic(window)) ShowWindow(window, 4);
-   return SetWindowPos(window, IntPtr.Zero, x, y, width, height, 0x34);
+   if (IsIconic(window)) ShowWindowAsync(window, 4);
+   return SetWindowPos(window, IntPtr.Zero, x, y, width, height, 0x4034);
   } finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
  }
  [DllImport("shell32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CommandLineToArgvW(string command, out int count);
@@ -358,7 +359,11 @@ function New-VisualsWindowWatch($Browser, $Placement,
     [scriptblock] $Fullscreen = { Set-VisualsWindowFullscreen },
     [scriptblock] $Clock = { [datetime]::UtcNow },
     [int] $SteadySeconds = 1,
-    [int] $FullscreenCooldownSeconds = 2) {
+    [int] $FullscreenCooldownSeconds = 2,
+    [scriptblock] $Screens = { Get-VisualsScreens },
+    [scriptblock] $Report = { param($text) },
+    [int] $MoveCooldownSeconds = 1,
+    [int] $ReportAfterSeconds = 15) {
     [pscustomobject]@{
         Browser = $Browser
         Placement = $Placement
@@ -366,18 +371,31 @@ function New-VisualsWindowWatch($Browser, $Placement,
         Settled = 0
         NextCheckUtc = [datetime]::MinValue
         LastFullscreenUtc = [datetime]::MinValue
+        LastMoveUtc = [datetime]::MinValue
+        SettledUtc = & $Clock
+        Reported = $false
         Find = $Find
         Validate = $Validate
         Inspect = $Inspect
         Place = $Place
         Fullscreen = $Fullscreen
         Clock = $Clock
+        Screens = $Screens
+        Report = $Report
         SteadySeconds = $SteadySeconds
         FullscreenCooldownSeconds = $FullscreenCooldownSeconds
+        MoveCooldownSeconds = $MoveCooldownSeconds
+        ReportAfterSeconds = $ReportAfterSeconds
     }
 }
 
+function Test-VisualsScreenListed($Screen, $Screens) {
+    @($Screens | Where-Object { $null -ne $_ -and $_.Device -ieq $Screen.Device -and $_.X -eq $Screen.X -and $_.Y -eq $Screen.Y -and $_.Width -eq $Screen.Width -and $_.Height -eq $Screen.Height }).Count -gt 0
+}
+
 # Non-blocking check run by the session loop: keeps the browser window fullscreen on the chosen screen in physical pixels.
+# A move is tried at most once per cooldown and never to a screen Windows no longer lists there; a window
+# that has not settled for ReportAfterSeconds is reported once, and again only after it had settled.
 function Sync-VisualsWindow($Watch, [switch] $Force) {
     if ($null -eq $Watch -or $null -eq $Watch.Browser -or $Watch.Browser.HasExited) { return $false }
     if ($null -eq $Watch.Placement -or $null -eq $Watch.Placement.Screen) { return $false }
@@ -388,19 +406,27 @@ function Sync-VisualsWindow($Watch, [switch] $Force) {
         $Watch.Window = & $Watch.Find $Watch.Browser
         $Watch.Settled = 0
     }
-    if ($Watch.Window -eq [IntPtr]::Zero) { return $false }
-    $state = & $Watch.Inspect $Watch.Window
-    if ($null -eq $state) { $Watch.Window = [IntPtr]::Zero; $Watch.Settled = 0; return $false }
-    if (Test-VisualsWindowFullscreenOnScreen $state $screen) {
+    $state = if ($Watch.Window -ne [IntPtr]::Zero) { & $Watch.Inspect $Watch.Window } else { $null }
+    if ($null -ne $state -and (Test-VisualsWindowFullscreenOnScreen $state $screen)) {
         if ($Watch.Settled -lt 3) { $Watch.Settled++ }
-        if ($Watch.Settled -ge 3) { $Watch.NextCheckUtc = $now.AddSeconds($Watch.SteadySeconds) }
-        return ($Watch.Settled -ge 3)
+        if ($Watch.Settled -lt 3) { return $false }
+        $Watch.NextCheckUtc = $now.AddSeconds($Watch.SteadySeconds)
+        $Watch.SettledUtc = $now
+        $Watch.Reported = $false
+        return $true
     }
     $Watch.Settled = 0
     $Watch.NextCheckUtc = [datetime]::MinValue
-    $onScreen = Test-VisualsWindowOnScreen $state $screen
-    if (-not $onScreen -or -not $state.HasCaption) {
-        [void](& $Watch.Place $Watch.Window $screen)
+    if (-not $Watch.Reported -and ($now - $Watch.SettledUtc).TotalSeconds -ge $Watch.ReportAfterSeconds) {
+        $Watch.Reported = $true
+        [void](& $Watch.Report 'its window did not stay on that screen')
+    }
+    if ($null -eq $state) { $Watch.Window = [IntPtr]::Zero; return $false }
+    if (-not (Test-VisualsWindowOnScreen $state $screen) -or -not $state.HasCaption) {
+        if (($now - $Watch.LastMoveUtc).TotalSeconds -ge $Watch.MoveCooldownSeconds) {
+            $Watch.LastMoveUtc = $now
+            if (Test-VisualsScreenListed $screen (& $Watch.Screens)) { [void](& $Watch.Place $Watch.Window $screen) }
+        }
     } elseif (($now - $Watch.LastFullscreenUtc).TotalSeconds -ge $Watch.FullscreenCooldownSeconds) {
         $Watch.LastFullscreenUtc = $now
         [void](& $Watch.Fullscreen)
@@ -415,13 +441,16 @@ function Move-VisualsWindow($Browser, $Placement,
     [scriptblock] $Place = $null,
     [scriptblock] $Fullscreen = $null,
     [scriptblock] $Pause = { Start-Sleep -Milliseconds 200 },
-    [int] $Tries = 75) {
+    [int] $Tries = 75,
+    [scriptblock] $Screens = $null) {
     if ($null -eq $Browser -or $Browser.HasExited -or $null -eq $Placement -or $null -eq $Placement.Screen) { return $false }
-    $watchParams = @{ Browser = $Browser; Placement = $Placement }
+    # Pause and Tries pace and bound this wait, so every try may move.
+    $watchParams = @{ Browser = $Browser; Placement = $Placement; MoveCooldownSeconds = 0 }
     if ($null -ne $Find) { $watchParams.Find = $Find; $watchParams.Validate = { param($window, $browser) $window -ne [IntPtr]::Zero } }
     if ($null -ne $Inspect) { $watchParams.Inspect = $Inspect }
     if ($null -ne $Place) { $watchParams.Place = $Place }
     if ($null -ne $Fullscreen) { $watchParams.Fullscreen = $Fullscreen }
+    if ($null -ne $Screens) { $watchParams.Screens = $Screens }
     $watch = New-VisualsWindowWatch @watchParams
     for ($try = 0; $try -lt $Tries -and -not $Browser.HasExited; $try++) {
         if (Sync-VisualsWindow $watch -Force) { return $true }
@@ -608,7 +637,7 @@ function Start-VisualsBrowser {
             if ($null -eq $browser -and $wait -gt 0) { $wait-- }
             elseif ($null -eq $browser) {
                 $browser = Open-VisualsBrowser
-                $windowWatch = if ($null -ne $script:VisualsPlacement -and $null -ne $script:VisualsPlacement.Screen) { New-VisualsWindowWatch $browser $script:VisualsPlacement } else { $null }
+                $windowWatch = if ($null -ne $script:VisualsPlacement -and $null -ne $script:VisualsPlacement.Screen) { New-VisualsWindowWatch $browser $script:VisualsPlacement -Report { param($text) Write-Host ('The visuals browser opened on ' + (Format-VisualsPlacement $script:VisualsPlacement) + '; ' + $text) } } else { $null }
                 $startedAt = $browser.StartTime.ToUniversalTime()
                 $station = $session.Station
                 if ($null -ne $script:VisualsPlacement) { Write-Host ('The visuals browser opens on ' + (Format-VisualsPlacement $script:VisualsPlacement)) }

@@ -46,8 +46,10 @@ try {
     if ($listeners.Count) { throw 'NodeCG port is already in use outside this controller; no second instance was started.' }
     $nodecg = Start-NodecgProcess $log
     $browser = Open-VisualsBrowser $DisplayPower
-    $windowWatch = if ($null -ne $VisualsPlacement -and $null -ne $VisualsPlacement.Screen) { New-VisualsWindowWatch $browser $VisualsPlacement } else { $null }
-    if ($null -ne $VisualsPlacement) { [Console]::WriteLine((@{ event = 'display'; text = (Format-VisualsPlacement $VisualsPlacement); preferredListed = $VisualsPlacement.PreferredListed; power = $VisualsPlacement.Power } | ConvertTo-Json -Compress)) }
+    # The controller logs and shows the newest display event's text; listing and power stay the session's.
+    $sendDisplay = { param($text) [Console]::WriteLine((@{ event = 'display'; text = $text; preferredListed = $VisualsPlacement.PreferredListed; power = $VisualsPlacement.Power } | ConvertTo-Json -Compress)) }
+    $windowWatch = if ($null -ne $VisualsPlacement -and $null -ne $VisualsPlacement.Screen) { New-VisualsWindowWatch $browser $VisualsPlacement -Report { param($text) & $sendDisplay ((Format-VisualsPlacement $VisualsPlacement) + '; ' + $text) } } else { $null }
+    if ($null -ne $VisualsPlacement) { & $sendDisplay (Format-VisualsPlacement $VisualsPlacement) }
     $helper = Start-BrowserHelper
     [Console]::WriteLine('{"event":"ready"}')
     $inputLine = [Console]::In.ReadLineAsync()
