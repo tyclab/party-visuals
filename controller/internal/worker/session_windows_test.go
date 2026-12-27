@@ -89,6 +89,30 @@ func TestActualPowerShellSessionUsesOnlyOwnedFixtureProcesses(t *testing.T) {
 	}
 }
 
+// The worker watches its browser, helper and NodeCG while it waits for the stop:
+// a browser that closes ends the session without one.
+func TestWorkerEndsItsSessionWhenTheBrowserCloses(t *testing.T) {
+	c, configPath := sessionFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	s, e := (&Backend{Config: c, ConfigPath: configPath}).Start(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Stop(ctx)
+	if e = os.WriteFile(filepath.Join(c.BrowserProfile, "quit"), nil, 0600); e != nil {
+		t.Fatal(e)
+	}
+	select {
+	case e = <-s.Done():
+		if e != nil {
+			t.Fatalf("worker ended with %v", e)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the worker did not notice its browser closing")
+	}
+}
+
 func TestWorkerNamesARestoredKioskAndStartsOnceItIsClosed(t *testing.T) {
 	c, configPath := sessionFixture(t)
 	saved := restoredCloseWait
