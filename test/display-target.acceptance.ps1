@@ -1,17 +1,17 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-Opens Chrome on each screen with the launcher's own arguments and reports where it landed.
+Opens Chrome on each screen with the launcher's arguments and window move, and reports where it landed and stayed.
 
 .DESCRIPTION
 Not part of CI: it opens visible windows. For each screen Windows lists (or the ones named
-with -Screen) it starts Chrome on one throwaway profile with exactly the arguments the
-launcher passes for that screen, reads the window back through the DevTools protocol
-(bounds and window state) and from Windows (the monitor that holds it), prints one PASS,
-FAIL or SKIP line, and closes the window after -HoldSeconds. Every window after the first
-opens over the place Chrome saved for the one before, so a PASS there also shows that the
-arguments override Chrome's saved placement. The profile is deleted at the end; the
-dedicated visuals profile and every other Chrome are left alone.
+with -Screen) it starts Chrome on one throwaway profile with the launcher's arguments for
+that screen, runs Move-VisualsWindow to place it fullscreen in physical pixels (including
+when screens have different scale factors and launch omits geometry), checks both Win32
+visible bounds/monitor and DevTools windowState, then forces Chrome out of fullscreen (and
+onto another screen when one exists) to verify the continuing move restores fullscreen on
+the target screen and holds it across -HoldSeconds. The throwaway profile is deleted at the
+end; the dedicated visuals profile and every other Chrome are left alone.
 
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy Bypass -File test\display-target.acceptance.ps1
@@ -30,40 +30,7 @@ $chrome = $ChromeExe
 # Dot-sourcing sets the launcher's parameters to their defaults here.
 . (Join-Path $PSScriptRoot '..\install\Start-PartyVisualsBrowser.ps1')
 $ChromeExe = $chrome
-Add-Type @'
-using System;
-using System.Runtime.InteropServices;
-public static class PartyAcceptanceNative {
- [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct MonitorInfo {
-  public int Size, Left, Top, Right, Bottom, WorkLeft, WorkTop, WorkRight, WorkBottom; public uint Flags;
-  [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Device;
- }
- [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
- [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
- public static string MonitorOf(IntPtr window) {
-  var info = new MonitorInfo(); info.Size = Marshal.SizeOf(info);
-  return GetMonitorInfo(MonitorFromWindow(window, 2), ref info) ? info.Device : "";
- }
-}
-'@
-
-function Invoke-Cdp([Net.WebSockets.ClientWebSocket] $Socket, [int] $Id, [string] $Method, [hashtable] $Params = @{}) {
-    $bytes = [Text.Encoding]::UTF8.GetBytes((@{ id = $Id; method = $Method; params = $Params } | ConvertTo-Json -Compress -Depth 5))
-    [void]$Socket.SendAsync([ArraySegment[byte]]::new($bytes), 'Text', $true, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
-    $buffer = New-Object byte[] 65536
-    while ($true) {
-        $text = New-Object Text.StringBuilder
-        do {
-            $read = $Socket.ReceiveAsync([ArraySegment[byte]]::new($buffer), [Threading.CancellationToken]::None).GetAwaiter().GetResult()
-            [void]$text.Append([Text.Encoding]::UTF8.GetString($buffer, 0, $read.Count))
-        } while (-not $read.EndOfMessage)
-        $message = $text.ToString() | ConvertFrom-Json
-        if ($message.PSObject.Properties['id'] -and $message.id -eq $Id) {
-            if ($message.PSObject.Properties['error']) { throw "$Method failed: $($message.error.message)" }
-            return $message.result
-        }
-    }
-}
+Initialize-BrowserNative
 
 function Wait-For([int] $Seconds, [scriptblock] $Probe) {
     $end = [datetime]::UtcNow.AddSeconds($Seconds)
@@ -75,33 +42,69 @@ function Wait-For([int] $Seconds, [scriptblock] $Probe) {
     return $null
 }
 
+function Read-CdpWindow([Net.WebSockets.ClientWebSocket] $Socket, [string] $TargetId) {
+    $cts = [Threading.CancellationTokenSource]::new(3000)
+    try { return (Invoke-BrowserCdp $Socket (++$script:cdpId) 'Browser.getWindowForTarget' @{ targetId = $TargetId } $cts.Token) }
+    finally { $cts.Dispose() }
+}
+
 function Test-ScreenPlacement($Target, $Screens) {
     $placement = Add-VisualsGeometry ([pscustomobject]@{ Screen = $Target; PreferredListed = $true; Reason = 'acceptance'; Position = $null; Size = $null }) $Screens
     $name = '{0} ({1})' -f $Target.Device, (@($Target.Monitors) -join ' + ')
-    if (-not $placement.Position) { return "SKIP $name`: the launcher passes no geometry here: $($placement.Reason)" }
     $portFile = Join-Path $BrowserProfile 'DevToolsActivePort'
     if (Test-Path -LiteralPath $portFile) { Remove-Item -LiteralPath $portFile }
     $launch = ((Get-BrowserArguments $placement | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' ')
     $browser = Start-Process -FilePath $ChromeExe -WorkingDirectory (Split-Path -Parent $ChromeExe) -ArgumentList $launch -PassThru
     $socket = $null
     try {
-        $port = Wait-For 20 { $line = @(Get-Content -LiteralPath $portFile)[0]; if ($line -match '^\d+$') { [int]$line } }
-        if ($null -eq $port) { return "FAIL $name`: Chrome wrote no DevTools port" }
-        # PowerShell names ignore case: a variable called target here would replace the screen in Target.
-        $page = Wait-For 20 { @((Invoke-RestMethod "http://127.0.0.1:$port/json/list") | Where-Object { $_.type -in @('page', 'app') })[0] }
-        if ($null -eq $page) { return "FAIL $name`: Chrome showed no page" }
-        $socket = New-Object Net.WebSockets.ClientWebSocket
-        [void]$socket.ConnectAsync([uri](Invoke-RestMethod "http://127.0.0.1:$port/json/version").webSocketDebuggerUrl, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        $moved = Move-VisualsWindow $browser $placement
+        $lines = Wait-For 20 { $l = @(Get-Content -LiteralPath $portFile -ErrorAction SilentlyContinue); if ($l.Count -ge 2 -and $l[0] -match '^\d+$' -and $l[1].StartsWith('/')) { $l } }
+        if ($null -eq $lines) { return "FAIL $name`: Chrome wrote no DevTools port" }
+        $socket = [Net.WebSockets.ClientWebSocket]::new()
+        $cts = [Threading.CancellationTokenSource]::new(5000)
+        try { [void]$socket.ConnectAsync([uri]('ws://127.0.0.1:' + $lines[0] + $lines[1]), $cts.Token).GetAwaiter().GetResult() } finally { $cts.Dispose() }
         $script:cdpId = 0
-        $bounds = Wait-For 10 { $b = (Invoke-Cdp $socket (++$script:cdpId) 'Browser.getWindowForTarget' @{ targetId = $page.id }).bounds; if ($b.windowState -eq 'fullscreen') { $b } }
-        if ($null -eq $bounds) { $bounds = (Invoke-Cdp $socket (++$script:cdpId) 'Browser.getWindowForTarget' @{ targetId = $page.id }).bounds }
-        $browser.Refresh()
-        $monitor = Wait-For 10 { $browser.Refresh(); if ($browser.MainWindowHandle -ne [IntPtr]::Zero) { [PartyAcceptanceNative]::MonitorOf($browser.MainWindowHandle) } }
-        $landed = '{0} at {1},{2} {3}x{4} on {5}' -f $bounds.windowState, $bounds.left, $bounds.top, $bounds.width, $bounds.height, $monitor
-        $expected = 'fullscreen at {0} {1} on {2}' -f $placement.Position, ($placement.Size -replace ',', 'x'), $Target.Device
-        $ok = $bounds.windowState -eq 'fullscreen' -and ('{0},{1}' -f $bounds.left, $bounds.top) -eq $placement.Position -and ('{0},{1}' -f $bounds.width, $bounds.height) -eq $placement.Size -and $monitor -eq $Target.Device
+        $page = Wait-For 20 {
+            $c = [Threading.CancellationTokenSource]::new(3000)
+            try {
+                $t = (Invoke-BrowserCdp $socket (++$script:cdpId) 'Target.getTargets' @{} $c.Token).targetInfos
+                $p = @($t | Where-Object { $_.type -in @('page', 'app') })
+                if ($p.Count -gt 0) { $p[0] }
+            } finally { $c.Dispose() }
+        }
+        if ($null -eq $page) { return "FAIL $name`: Chrome showed no page" }
+        $hwnd = [PartyBrowserNative]::FindBrowserWindow($browser.Id)
+        $state = if ($hwnd -ne [IntPtr]::Zero) { [PartyBrowserNative]::InspectWindow($hwnd) } else { $null }
+        $win = Read-CdpWindow $socket $page.targetId
+        $bounds = $win.bounds
+        $initialOk = $moved -and (Test-VisualsWindowFullscreenOnScreen $state $Target) -and $bounds.windowState -eq 'fullscreen'
+        if ($initialOk -and $placement.Position) {
+            $initialOk = ('{0},{1}' -f $bounds.left, $bounds.top) -eq $placement.Position -and ('{0},{1}' -f $bounds.width, $bounds.height) -eq $placement.Size
+        }
+
+        # Drift recovery: exit fullscreen (and move to another screen if present), then confirm Move-VisualsWindow restores it.
+        $c = [Threading.CancellationTokenSource]::new(3000)
+        try { [void](Invoke-BrowserCdp $socket (++$script:cdpId) 'Browser.setWindowBounds' @{ windowId = $win.windowId; bounds = @{ windowState = 'normal' } } $c.Token) } finally { $c.Dispose() }
+        Start-Sleep -Milliseconds 300
+        $other = @($Screens | Where-Object { $_.Device -ine $Target.Device })
+        if ($other.Count -gt 0 -and $hwnd -ne [IntPtr]::Zero) {
+            [void][PartyBrowserNative]::PlaceWindow($hwnd, $other[0].X + 40, $other[0].Y + 40, 800, 600)
+            Start-Sleep -Milliseconds 300
+        }
+        $recovered = Move-VisualsWindow $browser $placement
         Start-Sleep -Seconds $HoldSeconds
-        return ('{0} {1}: {2} (expected {3})' -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $name, $landed, $expected)
+        $hwndAfter = [PartyBrowserNative]::FindBrowserWindow($browser.Id)
+        $stateAfter = if ($hwndAfter -ne [IntPtr]::Zero) { [PartyBrowserNative]::InspectWindow($hwndAfter) } else { $null }
+        $boundsAfter = (Read-CdpWindow $socket $page.targetId).bounds
+        $heldOk = $recovered -and (Test-VisualsWindowFullscreenOnScreen $stateAfter $Target) -and $boundsAfter.windowState -eq 'fullscreen'
+        if ($heldOk -and $placement.Position) {
+            $heldOk = ('{0},{1}' -f $boundsAfter.left, $boundsAfter.top) -eq $placement.Position -and ('{0},{1}' -f $boundsAfter.width, $boundsAfter.height) -eq $placement.Size
+        }
+
+        $winText = if ($null -ne $stateAfter) { '{0},{1} {2}x{3} on {4}' -f $stateAfter.X, $stateAfter.Y, $stateAfter.Width, $stateAfter.Height, $stateAfter.Device } else { 'no browser window' }
+        $expected = 'fullscreen {0},{1} {2}x{3} on {4}' -f $Target.X, $Target.Y, $Target.Width, $Target.Height, $Target.Device
+        $ok = $initialOk -and $heldOk
+        return ('{0} {1}: initial={2} recovered={3} cdp={4} win32=({5}) (expected {6})' -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $name, $initialOk, $heldOk, $boundsAfter.windowState, $winText, $expected)
     } finally {
         if ($null -ne $socket) { $socket.Dispose() }
         Close-VisualsBrowser $browser

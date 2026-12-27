@@ -48,35 +48,143 @@ Check 'an unknown power reading leaves the choice to the display list' ($pick.Sc
 $pick = Select-VisualsScreen $layout 'Big TV' 'off'
 Check 'a preferred display that is off gives way to a screen that is not the primary' ($pick.Screen.Device -eq '\\.\DISPLAY2' -and $pick.PreferredListed -and $pick.Reason -eq 'the preferred display is off; first screen other than the primary')
 Check 'the placement records the power reading it was chosen with' ($pick.Power -eq 'off' -and (Select-VisualsScreen $layout 'Big TV' 'none').Power -eq 'none')
-function New-WindowBrowser([IntPtr] $Window) {
-    $fake = [pscustomobject]@{ HasExited = $false; MainWindowHandle = $Window; Refreshed = 0 }
-    $fake | Add-Member ScriptMethod Refresh { $this.Refreshed++ }
+function New-WindowBrowser([IntPtr] $Window, [int] $Id = 77) {
+    $fake = [pscustomobject]@{ Id = $Id; HasExited = $false; MainWindowHandle = $Window; Lookups = 0 }
     $fake
 }
+function New-WindowState([string] $Device, [int] $X, [int] $Y, [int] $Width, [int] $Height, [bool] $Fullscreen = $true, [bool] $HasCaption = $false, [bool] $Minimized = $false) {
+    [pscustomobject]@{ Device = $Device; X = $X; Y = $Y; Width = $Width; Height = $Height; Fullscreen = $Fullscreen; HasCaption = $HasCaption; Minimized = $Minimized }
+}
 $onTv = Select-VisualsScreen $layout 'Big TV' 'on'
-$script:windowAt = @(3840, 0, 3840, 1600); $script:placed = @()
-$bounds = { param($window) $script:windowAt }
-$place = { param($window, $screen) $script:placed += ,@($screen.X, $screen.Y, $screen.Width, $screen.Height); $script:windowAt = @($screen.X, $screen.Y, $screen.Width, $screen.Height); $true }
-Check 'a window Chrome opened on another screen is put on the chosen screen' ((Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $onTv $bounds $place { }) -and $script:placed.Count -eq 1 -and ($script:placed[0] -join ',') -eq '1920,-2160,3840,2160')
+Check 'a non-fullscreen window clamped to the work area still counts as on the chosen screen' ((Test-VisualsWindowOnScreen (New-WindowState '\\.\DISPLAY3' 1920 -2160 3840 2120 $false $true) $tv) -and -not (Test-VisualsWindowFullscreenOnScreen (New-WindowState '\\.\DISPLAY3' 1920 -2160 3840 2120 $false $true) $tv))
+Check 'a windowed frame inside the chosen screen counts as on it, but not fullscreen' ((Test-VisualsWindowOnScreen (New-WindowState '\\.\DISPLAY3' 2100 -2000 1280 720 $false $true) $tv) -and -not (Test-VisualsWindowFullscreenOnScreen (New-WindowState '\\.\DISPLAY3' 2100 -2000 1280 720 $false $true) $tv))
+Check 'a window on another monitor or minimized does not count as on the chosen screen' (-not (Test-VisualsWindowOnScreen (New-WindowState '\\.\DISPLAY2' 3840 0 3840 1600 $true $false) $tv) -and -not (Test-VisualsWindowOnScreen (New-WindowState '\\.\DISPLAY3' 1920 -2160 3840 2160 $false $false $true) $tv))
+
+$script:winState = New-WindowState '\\.\DISPLAY2' 3840 0 3840 1600 $true $false
+$script:placed = @(); $script:fullscreenCalls = 0
+$findMain = { param($browser) $browser.Lookups++; $browser.MainWindowHandle }
+$inspect = { param($window) $script:winState }
+$place = { param($window, $screen) $script:placed += ,@($window.ToInt64(), $screen.X, $screen.Y, $screen.Width, $screen.Height); $script:winState = New-WindowState $screen.Device $screen.X $screen.Y $screen.Width $screen.Height $true $false; $true }
+$makeFullscreen = { $script:fullscreenCalls++; $script:winState = New-WindowState $script:winState.Device $tv.X $tv.Y $tv.Width $tv.Height $true $false; $true }
+$script:screenList = $layout; $script:screenReads = 0
+$listed = { $script:screenReads++; $script:screenList }
+Check 'a window Chrome opened on another screen is put on the chosen screen' ((Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $onTv $findMain $inspect $place $makeFullscreen { } -Screens $listed) -and $script:placed.Count -eq 1 -and ($script:placed[0] -join ',') -eq '7,1920,-2160,3840,2160')
 $script:placed = @()
-Check 'a window already on the chosen screen is left alone' ((Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $onTv $bounds $place { }) -and $script:placed.Count -eq 0)
-$script:windowAt = @(3840, 0, 3840, 1600); $script:placed = @(); $script:readings = 0
-$bounces = { param($window) $script:readings++; if ($script:readings -eq 3) { $script:windowAt = @(3840, 0, 3840, 1600) }; $script:windowAt }
-Check 'a window Chrome moves back after the first reading is put there again' ((Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $onTv $bounces $place { }) -and $script:placed.Count -eq 2)
+Check 'a window already fullscreen on the chosen screen is left alone' ((Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $onTv $findMain $inspect $place $makeFullscreen { }) -and $script:placed.Count -eq 0)
+$script:winState = New-WindowState '\\.\DISPLAY2' 3840 0 3840 1600 $true $false; $script:placed = @(); $script:readings = 0
+$bounces = { param($window) $script:readings++; if ($script:readings -eq 3) { $script:winState = New-WindowState '\\.\DISPLAY2' 3840 0 3840 1600 $true $false }; $script:winState }
+Check 'a window Chrome moves back after the first reading is put there again' ((Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $onTv $findMain $bounces $place $makeFullscreen { } -Screens $listed) -and $script:placed.Count -eq 2)
 $script:placed = @(); $late = New-WindowBrowser ([IntPtr]::Zero)
-$appears = { param($window) $script:windowAt }
-$script:windowAt = @(0, 0, 3840, 1600)
-$late | Add-Member -Force ScriptMethod Refresh { $this.Refreshed++; if ($this.Refreshed -ge 4) { $this.MainWindowHandle = [IntPtr]9 } }
-Check 'the move waits for the window to exist' ((Move-VisualsWindow $late $onTv $appears $place { }) -and $late.Refreshed -ge 4 -and $script:placed.Count -eq 1)
-$script:placed = @(); $script:windowAt = @(3840, 0, 3840, 1600)
-$stuck = { param($window, $screen) $script:placed += 1; $false }
-Check 'a window that never reaches the screen is reported, after a bounded number of tries' (-not (Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $onTv $bounds $stuck { } 5) -and $script:placed.Count -eq 5)
+$lateFind = { param($browser) $browser.Lookups++; if ($browser.Lookups -ge 4) { $browser.MainWindowHandle = [IntPtr]9 }; $browser.MainWindowHandle }
+$script:winState = New-WindowState '\\.\DISPLAY1' 0 0 3840 1600 $true $false
+Check 'the move waits for the browser window to exist' ((Move-VisualsWindow $late $onTv $lateFind $inspect $place $makeFullscreen { } -Screens $listed) -and $late.Lookups -ge 4 -and $script:placed.Count -eq 1)
 $mixedPick = Select-VisualsScreen @($deskLeft, (New-Screen '\\.\DISPLAY3' @('Big TV') 1920 -2160 3840 2160 $false 144)) 'Big TV' 'on'
-$script:placed = @()
-Check 'without a position Chrome can be given, the window is not moved' (-not (Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $mixedPick $bounds $place { }) -and $script:placed.Count -eq 0)
+$script:placed = @(); $script:winState = New-WindowState '\\.\DISPLAY1' 0 0 3840 1600 $true $false
+Check 'with different scale factors the window is still moved in physical pixels' ($null -eq $mixedPick.Position -and (Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $mixedPick $findMain $inspect $place $makeFullscreen { } -Screens $listed) -and $script:placed.Count -eq 1 -and ($script:placed[0] -join ',') -eq '7,1920,-2160,3840,2160')
 $gone = New-WindowBrowser ([IntPtr]7); $gone.HasExited = $true
-Check 'a browser that has exited is not waited for' (-not (Move-VisualsWindow $gone $onTv $bounds $place { }) -and $gone.Refreshed -eq 0)
-Check 'no window has no bounds' (@([PartyBrowserNative]::WindowBounds([IntPtr]::Zero)).Count -eq 0)
+Check 'a browser that has exited is not waited for' (-not (Move-VisualsWindow $gone $onTv $findMain $inspect $place $makeFullscreen { }) -and $gone.Lookups -eq 0)
+
+# Continuing session watch: steady-state throttle, later drift recovery, non-fullscreen recovery, and dialog rejection.
+$script:clockNow = [datetime]'2026-12-27T18:00:00Z'
+$script:inspectCalls = 0; $script:placed = @(); $script:fullscreenCalls = 0
+$script:winState = New-WindowState '\\.\DISPLAY3' 1920 -2160 3840 2160 $true $false
+$script:validWindow = [IntPtr]11
+$watch = New-VisualsWindowWatch (New-WindowBrowser ([IntPtr]11)) $onTv `
+    -Find { param($b) $script:validWindow } `
+    -Validate { param($w, $b) $w -eq $script:validWindow } `
+    -Inspect { param($w) $script:inspectCalls++; $script:winState } `
+    -Place $place `
+    -Fullscreen $makeFullscreen `
+    -Clock { $script:clockNow } `
+    -Screens $listed `
+    -SteadySeconds 1 -FullscreenCooldownSeconds 2
+[void](Sync-VisualsWindow $watch); [void](Sync-VisualsWindow $watch)
+Check 'watch settles on the third consecutive fullscreen reading' ((Sync-VisualsWindow $watch) -and $watch.Settled -eq 3 -and $script:inspectCalls -eq 3)
+$script:clockNow = $script:clockNow.AddMilliseconds(400)
+Check 'settled watch skips Win32 checks inside its steady interval' ((Sync-VisualsWindow $watch) -and $script:inspectCalls -eq 3)
+$script:clockNow = $script:clockNow.AddSeconds(5)
+$script:winState = New-WindowState '\\.\DISPLAY1' 0 0 3840 1600 $true $false
+Check 'a later move to another screen during the session is corrected on the next check' (-not (Sync-VisualsWindow $watch) -and $script:placed.Count -eq 1 -and ($script:placed[0] -join ',') -eq '11,1920,-2160,3840,2160')
+[void](Sync-VisualsWindow $watch); [void](Sync-VisualsWindow $watch)
+Check 'after correcting a mid-session drift the watch settles again' (Sync-VisualsWindow $watch)
+
+$script:placed = @(); $script:fullscreenCalls = 0
+$script:clockNow = $script:clockNow.AddSeconds(5)
+$script:winState = New-WindowState '\\.\DISPLAY3' 1920 -2160 3840 2120 $false $true
+$stayWindowed = { $script:fullscreenCalls++; $true }
+$watch.Fullscreen = $stayWindowed
+Check 'a non-fullscreen window already on the chosen screen requests fullscreen without spamming PlaceWindow' (-not (Sync-VisualsWindow $watch) -and $script:placed.Count -eq 0 -and $script:fullscreenCalls -eq 1)
+$script:clockNow = $script:clockNow.AddMilliseconds(400)
+[void](Sync-VisualsWindow $watch)
+Check 'fullscreen restore respects its cooldown so Chrome is not hammered' ($script:fullscreenCalls -eq 1)
+$script:clockNow = $script:clockNow.AddSeconds(3)
+$watch.Fullscreen = $makeFullscreen
+[void](Sync-VisualsWindow $watch)
+Check 'once fullscreen is restored after cooldown the watch settles' ($script:fullscreenCalls -eq 2 -and (Sync-VisualsWindow $watch) -eq $false -and (Sync-VisualsWindow $watch) -eq $false -and (Sync-VisualsWindow $watch))
+
+$script:placed = @(); $script:fullscreenCalls = 0
+$script:clockNow = $script:clockNow.AddSeconds(5)
+$script:winState = New-WindowState '\\.\DISPLAY1' 0 0 1280 720 $false $true
+[void](Sync-VisualsWindow $watch)
+Check 'a non-fullscreen window on another screen is moved first before requesting fullscreen' ($script:placed.Count -eq 1 -and $script:fullscreenCalls -eq 0)
+
+# A move that does not take effect: paced retries, one report per unsettled episode, no move to a screen Windows no longer lists there.
+$script:clockNow = [datetime]'2026-12-27T19:00:00Z'
+$script:placed = @(); $script:reports = @(); $script:screenReads = 0
+$script:winState = New-WindowState '\\.\DISPLAY2' 3840 0 3840 1600 $true $false
+$stuck = { param($window, $screen) $script:placed += 1; $false }
+$stuckWatch = New-VisualsWindowWatch (New-WindowBrowser ([IntPtr]7)) $onTv `
+    -Find $findMain -Validate { param($w, $b) $true } -Inspect $inspect -Place $stuck -Fullscreen $makeFullscreen `
+    -Clock { $script:clockNow } -Screens $listed -Report { param($text) $script:reports += $text }
+[void](Sync-VisualsWindow $stuckWatch)
+$script:clockNow = $script:clockNow.AddMilliseconds(200)
+[void](Sync-VisualsWindow $stuckWatch)
+Check 'two ticks 200 ms apart make one move and read the screen list once' ($script:placed.Count -eq 1 -and $script:screenReads -eq 1)
+$script:clockNow = $script:clockNow.AddMilliseconds(800)
+[void](Sync-VisualsWindow $stuckWatch)
+Check 'a move that did not take effect is tried again a second later' ($script:placed.Count -eq 2)
+$script:clockNow = $script:clockNow.AddMilliseconds(13800)
+[void](Sync-VisualsWindow $stuckWatch)
+$reportsBefore = $script:reports.Count
+$script:clockNow = $script:clockNow.AddMilliseconds(200)
+[void](Sync-VisualsWindow $stuckWatch)
+$script:clockNow = $script:clockNow.AddSeconds(30)
+[void](Sync-VisualsWindow $stuckWatch)
+Check 'a window that has not settled for 15 seconds is reported once, and the move is still retried' ($reportsBefore -eq 0 -and ($script:reports -join '|') -eq 'its window did not stay on that screen' -and $script:placed.Count -eq 4)
+$script:winState = New-WindowState '\\.\DISPLAY3' 1920 -2160 3840 2160 $true $false
+$script:screenReads = 0
+[void](Sync-VisualsWindow $stuckWatch); [void](Sync-VisualsWindow $stuckWatch)
+$settledAgain = Sync-VisualsWindow $stuckWatch
+Check 'a settled window does not read the screen list' ($settledAgain -and $script:screenReads -eq 0)
+$script:winState = New-WindowState '\\.\DISPLAY2' 3840 0 3840 1600 $true $false
+$script:clockNow = $script:clockNow.AddSeconds(14)
+[void](Sync-VisualsWindow $stuckWatch)
+$reportsBefore = $script:reports.Count
+$script:clockNow = $script:clockNow.AddSeconds(1)
+[void](Sync-VisualsWindow $stuckWatch)
+Check 'the report comes again only after the window had settled in between' ($reportsBefore -eq 1 -and $script:reports.Count -eq 2)
+$script:placed = @()
+$script:screenList = @($deskLeft, $deskRight)
+$script:clockNow = $script:clockNow.AddSeconds(2)
+[void](Sync-VisualsWindow $stuckWatch)
+$script:screenList = @($deskLeft, $deskRight, (New-Screen '\\.\DISPLAY3' @('Big TV') 7680 0 3840 2160))
+$script:clockNow = $script:clockNow.AddSeconds(2)
+[void](Sync-VisualsWindow $stuckWatch)
+Check 'a window is not moved to a screen Windows no longer lists, or lists at another place' ($script:placed.Count -eq 0)
+$script:screenList = $layout
+$script:clockNow = $script:clockNow.AddSeconds(2)
+[void](Sync-VisualsWindow $stuckWatch)
+Check 'once the screen is listed again the move resumes' ($script:placed.Count -eq 1)
+
+$script:placed = @()
+$dialogWatch = New-VisualsWindowWatch (New-WindowBrowser ([IntPtr]99)) $onTv `
+    -Find { param($b) [IntPtr]::Zero } `
+    -Validate { param($w, $b) $false } `
+    -Inspect $inspect -Place $place -Fullscreen $makeFullscreen -Clock { $script:clockNow }
+$dialogWatch.Window = [IntPtr]99
+Check 'a dialog or non-browser MainWindowHandle is rejected and never moved' (-not (Sync-VisualsWindow $dialogWatch) -and $dialogWatch.Window -eq [IntPtr]::Zero -and $script:placed.Count -eq 0)
+Check 'no window has no bounds or state' (@([PartyBrowserNative]::WindowBounds([IntPtr]::Zero)).Count -eq 0 -and $null -eq [PartyBrowserNative]::InspectWindow([IntPtr]::Zero))
+Check 'a non-Chrome process window is never mistaken for a Chrome browser window' (-not [PartyBrowserNative]::IsBrowserWindow([IntPtr]::Zero, $PID) -and [PartyBrowserNative]::FindBrowserWindow(0) -eq [IntPtr]::Zero -and [PartyBrowserNative]::FindBrowserWindow($PID) -eq [IntPtr]::Zero)
 $pick = Select-VisualsScreen @($deskLeft, $deskRight) 'Big TV' 'on'
 Check 'a preferred display Windows does not list gives way to a screen that is not the primary' ($pick.Screen.Device -eq '\\.\DISPLAY2' -and -not $pick.PreferredListed -and $pick.Reason -eq 'the preferred display is not connected; first screen other than the primary')
 $farLeft = New-Screen '\\.\DISPLAY4' @('Side Monitor') -1920 0 1920 1080
@@ -111,10 +219,10 @@ $pick = Select-VisualsScreen $odd 'Big TV' 'on'
 Check 'fractional device-independent edges enclose the screen' ($pick.Position -eq '666,0' -and $pick.Size -eq '668,667')
 $mixed = @($deskLeft, $deskRight, (New-Screen '\\.\DISPLAY3' @('Big TV') 1920 -2160 3840 2160 $false 144))
 $pick = Select-VisualsScreen $mixed 'Big TV' 'on'
-Check 'screens with different scale factors get no window geometry and say why' ($pick.Screen.Device -eq '\\.\DISPLAY3' -and $null -eq $pick.Position -and $pick.Reason -eq 'the preferred display is connected and on; screens have different scale factors (100 %, 150 %), so Chrome opens the window where it was last left')
+Check 'screens with different scale factors omit launch geometry and say the window moves after launch' ($pick.Screen.Device -eq '\\.\DISPLAY3' -and $null -eq $pick.Position -and $pick.Reason -eq 'the preferred display is connected and on; screens have different scale factors (100 %, 150 %), so the window is moved in physical pixels after launch')
 $unread = @($deskLeft, (New-Screen '\\.\DISPLAY3' @('Big TV') 1920 -2160 3840 2160 $false 0))
 $pick = Select-VisualsScreen $unread 'Big TV' 'on'
-Check 'an unread scale factor gets no window geometry' ($null -eq $pick.Position -and $pick.Reason.EndsWith('; Windows did not report every screen''s scale factor, so Chrome opens the window where it was last left'))
+Check 'an unread scale factor omits launch geometry and moves after launch' ($null -eq $pick.Position -and $pick.Reason.EndsWith('; Windows did not report every screen''s scale factor, so the window is moved in physical pixels after launch'))
 
 $pick = Select-VisualsScreen $layout 'Big TV' 'on'
 $placedArgs = @(Get-BrowserArguments $pick)
@@ -304,16 +412,17 @@ Check 'opens the browser once, runs the helper, and closes both on a stop reques
 Check 'launch carries no window geometry' ($script:launchArgs -notmatch '--window-(position|size)=')
 $PreferredDisplay = 'Big TV'
 function Get-VisualsScreens { $layout }
-$script:moveStays = $true
-function Move-VisualsWindow { param($Browser, $Placement); $script:events += 'window-move:' + $Placement.Screen.Device; return $script:moveStays }
+function Sync-VisualsWindow { param($Watch); $script:events += 'window-sync:' + $Watch.Placement.Screen.Device; return $true }
 Reset-Run -StopAt 3
 [void](Start-VisualsBrowser)
 Check 'with a preferred display each launch carries the chosen screen' ($script:launchArgs -match '"--window-position=1920,-2160" "--window-size=3840,2160"' -and (Format-VisualsPlacement $script:VisualsPlacement).StartsWith('\\.\DISPLAY3 (Big TV, '))
-Check 'the window is put on the chosen screen right after the launch, before the helper starts' (($script:events[0..2] -join ',') -eq 'browser-start,window-move:\\.\DISPLAY3,helper-start')
-$script:moveStays = $false
-Reset-Run -StopAt 3
+Check 'start does not block helper on window placement, and placement continues across ticks' (($script:events[0..2] -join ',') -eq 'browser-start,helper-start,window-sync:\\.\DISPLAY3' -and (@($script:events | Where-Object { $_ -eq 'window-sync:\\.\DISPLAY3' }).Count -eq 3))
+Reset-Run -StopAt 2
+$script:adopt = New-FakeBrowser
 [void](Start-VisualsBrowser)
-Check 'a window that did not stay on the chosen screen is said so in the log line' ((Format-VisualsPlacement $script:VisualsPlacement).EndsWith('; its window did not stay on that screen'))
+Check 'an adopted browser with a preferred display is also kept on the chosen screen' (($script:events[0..1] -join ',') -eq 'helper-start,window-sync:\\.\DISPLAY3' -and (@($script:events | Where-Object { $_ -eq 'window-sync:\\.\DISPLAY3' }).Count -eq 2))
+$sessionScript = Get-Content -LiteralPath (Join-Path (Split-Path -Parent $launcherFile) 'Run-PartyVisualsSession.ps1') -Raw
+Check 'session worker creates a window watch and keeps syncing it inside the 200 ms loop after ready' ($sessionScript -match 'New-VisualsWindowWatch' -and $sessionScript -match 'Sync-VisualsWindow' -and $sessionScript.IndexOf('{"event":"ready"}') -lt $sessionScript.IndexOf('Sync-VisualsWindow'))
 $PreferredDisplay = ''
 Reset-Run -StopAt 0
 $code = Start-VisualsBrowser
