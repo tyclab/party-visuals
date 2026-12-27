@@ -104,22 +104,99 @@ public static class PartyBrowserNative {
   } finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
   return found.ToArray();
  }
+ public class WindowInfo {
+  public IntPtr Handle;
+  public string Device;
+  public int X, Y, Width, Height;
+  public bool Fullscreen, Minimized, HasCaption;
+ }
+ delegate bool WindowVisitor(IntPtr window, IntPtr data);
  [StructLayout(LayoutKind.Sequential)] struct WindowRect { public int Left, Top, Right, Bottom; }
+ [DllImport("user32.dll")] static extern bool EnumWindows(WindowVisitor visit, IntPtr data);
+ [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
+ [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+ [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+ [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
+ [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int max);
+ [DllImport("user32.dll", EntryPoint="GetWindowLong")] static extern int GetWindowLong32(IntPtr window, int index);
+ [DllImport("user32.dll", EntryPoint="GetWindowLongPtr")] static extern IntPtr GetWindowLongPtr64(IntPtr window, int index);
+ [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out WindowRect rect);
+ [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out WindowRect rect, int size);
  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
- // A window's left, top, width and height in the pixels Screens() reports; empty for no window.
- public static int[] WindowBounds(IntPtr window) {
+ [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
+ static long WindowLong(IntPtr window, int index) {
+  return IntPtr.Size == 8 ? GetWindowLongPtr64(window, index).ToInt64() : GetWindowLong32(window, index);
+ }
+ static bool VisibleRect(IntPtr window, out WindowRect rect) {
+  try { if (DwmGetWindowAttribute(window, 9, out rect, Marshal.SizeOf(typeof(WindowRect))) == 0) return true; } catch (Exception) { }
+  return GetWindowRect(window, out rect);
+ }
+ // True only for an unowned, visible, top-level Chrome browser window of `pid` (never dialogs or popups).
+ public static bool IsBrowserWindow(IntPtr window, int pid) {
+  if (pid <= 0 || window == IntPtr.Zero || !IsWindow(window) || !IsWindowVisible(window)) return false;
+  uint ownerPid;
+  GetWindowThreadProcessId(window, out ownerPid);
+  if (ownerPid != (uint)pid) return false;
+  if (GetWindow(window, 4) != IntPtr.Zero) return false;
+  if ((WindowLong(window, -20) & 0x80L) != 0) return false;
+  var cls = new System.Text.StringBuilder(64);
+  if (GetClassName(window, cls, cls.Capacity) <= 0) return false;
+  return String.Equals(cls.ToString(), "Chrome_WidgetWin_1", StringComparison.Ordinal);
+ }
+ public static IntPtr FindBrowserWindow(int pid) {
+  if (pid <= 0) return IntPtr.Zero;
+  IntPtr best = IntPtr.Zero;
+  long bestArea = -1;
   var previous = IntPtr.Zero;
   try { previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
-  try { WindowRect rect; return GetWindowRect(window, out rect) ? new[] { rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top } : new int[0]; }
-  finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
+  try {
+   EnumWindows(delegate(IntPtr window, IntPtr data) {
+    if (!IsBrowserWindow(window, pid)) return true;
+    WindowRect rect;
+    if (!GetWindowRect(window, out rect)) return true;
+    long w = rect.Right - rect.Left, h = rect.Bottom - rect.Top;
+    long area = (w > 0 && h > 0) ? w * h : (IsIconic(window) ? 0 : -1);
+    if (area > bestArea) { bestArea = area; best = window; }
+    return true;
+   }, IntPtr.Zero);
+  } finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
+  return best;
+ }
+ public static WindowInfo InspectWindow(IntPtr window) {
+  if (window == IntPtr.Zero || !IsWindow(window)) return null;
+  var previous = IntPtr.Zero;
+  try { previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
+  try {
+   WindowRect rect;
+   if (!VisibleRect(window, out rect)) return null;
+   var mon = MonitorFromWindow(window, 2);
+   var mInfo = new MonitorInfo(); mInfo.Size = Marshal.SizeOf(mInfo);
+   string device = (mon != IntPtr.Zero && GetMonitorInfo(mon, ref mInfo)) ? mInfo.Device : "";
+   bool hasCaption = (WindowLong(window, -16) & 0x00C00000L) != 0;
+   bool minimized = IsIconic(window);
+   bool coversMonitor = !minimized && device.Length > 0 && rect.Left <= mInfo.Left && rect.Top <= mInfo.Top && rect.Right >= mInfo.Right && rect.Bottom >= mInfo.Bottom;
+   return new WindowInfo {
+    Handle = window, Device = device,
+    X = rect.Left, Y = rect.Top, Width = rect.Right - rect.Left, Height = rect.Bottom - rect.Top,
+    HasCaption = hasCaption, Minimized = minimized, Fullscreen = !hasCaption && coversMonitor
+   };
+  } finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
+ }
+ // A window's visible left, top, width and height in the pixels Screens() reports; empty for no window.
+ public static int[] WindowBounds(IntPtr window) {
+  var info = InspectWindow(window);
+  return info != null ? new[] { info.X, info.Y, info.Width, info.Height } : new int[0];
  }
  public static bool PlaceWindow(IntPtr window, int x, int y, int width, int height) {
   var previous = IntPtr.Zero;
   try { previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
-  // 0x14: its place in the window order stays, and it is not activated.
-  try { return SetWindowPos(window, IntPtr.Zero, x, y, width, height, 0x14); }
-  finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
+  // 0x34: SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED.
+  try {
+   if (IsIconic(window)) ShowWindow(window, 4);
+   return SetWindowPos(window, IntPtr.Zero, x, y, width, height, 0x34);
+  } finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
  }
  [DllImport("shell32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CommandLineToArgvW(string command, out int count);
  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
@@ -196,13 +273,13 @@ function Select-VisualsScreen($Screens, [string] $Preferred, [ValidateSet('none'
     return Add-VisualsGeometry $placement $all
 }
 
-# Sets the placement's position and size in Chrome's device-independent pixels, or says why not.
+# Sets the placement's position and size in Chrome's device-independent pixels, or says why launch omits them.
 function Add-VisualsGeometry($Placement, $Screens) {
     $dpis = @($Screens | ForEach-Object { [int]$_.Dpi } | Sort-Object -Unique)
-    $kept = ', so Chrome opens the window where it was last left'
-    if ($dpis -contains 0) { $Placement.Reason += "; Windows did not report every screen's scale factor$kept"; return $Placement }
-    # Chrome lays out screens of different scale factors outward from the primary; only one shared factor maps exactly.
-    if ($dpis.Count -gt 1) { $Placement.Reason += '; screens have different scale factors (' + (@($dpis | ForEach-Object { '{0} %' -f [int][Math]::Round($_ * 100 / 96) }) -join ', ') + ")$kept"; return $Placement }
+    $afterLaunch = ', so the window is moved in physical pixels after launch'
+    if ($dpis -contains 0) { $Placement.Reason += "; Windows did not report every screen's scale factor$afterLaunch"; return $Placement }
+    # Chrome lays out screens of different scale factors outward from the primary; only one shared factor maps to launch flags.
+    if ($dpis.Count -gt 1) { $Placement.Reason += '; screens have different scale factors (' + (@($dpis | ForEach-Object { '{0} %' -f [int][Math]::Round($_ * 100 / 96) }) -join ', ') + ")$afterLaunch"; return $Placement }
     $scale = $dpis[0] / 96
     $screen = $Placement.Screen
     $left = [int][Math]::Floor($screen.X / $scale)
@@ -212,26 +289,142 @@ function Add-VisualsGeometry($Placement, $Screens) {
     return $Placement
 }
 
-# Chrome opens a window that starts fullscreen on the screen of the window in front, whatever position it was given.
-# Once the window exists it is put on the chosen screen; true when three readings in a row find it there.
-function Move-VisualsWindow($Browser, $Placement,
-    [scriptblock] $Bounds = { param($window) [PartyBrowserNative]::WindowBounds($window) },
-    [scriptblock] $Place = { param($window, $screen) [PartyBrowserNative]::PlaceWindow($window, $screen.X, $screen.Y, $screen.Width, $screen.Height) },
-    [scriptblock] $Pause = { Start-Sleep -Milliseconds 200 }, [int] $Tries = 75) {
-    if ($null -eq $Placement -or $null -eq $Placement.Screen -or -not $Placement.Position) { return $false }
-    $screen = $Placement.Screen
-    $held = 0
-    for ($try = 0; $try -lt $Tries -and -not $Browser.HasExited; $try++) {
-        $Browser.Refresh()
-        $window = $Browser.MainWindowHandle
-        $at = @(if ($window -ne [IntPtr]::Zero) { & $Bounds $window })
-        if ($at.Count -eq 4 -and $at[0] -eq $screen.X -and $at[1] -eq $screen.Y -and $at[2] -eq $screen.Width -and $at[3] -eq $screen.Height) {
-            $held++
-            if ($held -ge 3) { return $true }
-        } else {
-            $held = 0
-            if ($at.Count -eq 4) { [void](& $Place $window $screen) }
+function Test-VisualsWindowOnScreen($State, $Screen) {
+    if ($null -eq $State -or $null -eq $Screen -or $State.Minimized -or $State.Width -le 0 -or $State.Height -le 0) { return $false }
+    if ($State.Device -and $State.Device -ine $Screen.Device) { return $false }
+    $cx = $State.X + ($State.Width / 2.0)
+    $cy = $State.Y + ($State.Height / 2.0)
+    return ($cx -ge $Screen.X -and $cx -lt ($Screen.X + $Screen.Width) -and $cy -ge $Screen.Y -and $cy -lt ($Screen.Y + $Screen.Height))
+}
+
+function Test-VisualsWindowFullscreenOnScreen($State, $Screen) {
+    if (-not (Test-VisualsWindowOnScreen $State $Screen)) { return $false }
+    if ($State.HasCaption -or -not $State.Fullscreen) { return $false }
+    return ($State.X -le $Screen.X -and $State.Y -le $Screen.Y -and ($State.X + $State.Width) -ge ($Screen.X + $Screen.Width) -and ($State.Y + $State.Height) -ge ($Screen.Y + $Screen.Height))
+}
+
+function Invoke-BrowserCdp([Net.WebSockets.ClientWebSocket] $Socket, [int] $Id, [string] $Method, [hashtable] $Params, [Threading.CancellationToken] $Cancel) {
+    $bytes = [Text.Encoding]::UTF8.GetBytes((@{ id = $Id; method = $Method; params = $Params } | ConvertTo-Json -Compress -Depth 5))
+    [void]$Socket.SendAsync([ArraySegment[byte]]::new($bytes), 'Text', $true, $Cancel).GetAwaiter().GetResult()
+    $buffer = [byte[]]::new(65536)
+    while ($true) {
+        $text = [Text.StringBuilder]::new()
+        do {
+            $read = $Socket.ReceiveAsync([ArraySegment[byte]]::new($buffer), $Cancel).GetAwaiter().GetResult()
+            if ($read.MessageType -eq 'Close') { throw 'DevTools socket closed.' }
+            [void]$text.Append([Text.Encoding]::UTF8.GetString($buffer, 0, $read.Count))
+        } while (-not $read.EndOfMessage)
+        $message = $text.ToString() | ConvertFrom-Json
+        if ($message.PSObject.Properties['id'] -and $message.id -eq $Id) {
+            if ($message.PSObject.Properties['error']) { throw "$Method failed: $($message.error.message)" }
+            return $message.result
         }
+    }
+}
+
+function Set-VisualsWindowFullscreen([string] $ProfileDir = $BrowserProfile, [int] $TimeoutMs = 1500) {
+    $portFile = Join-Path $ProfileDir 'DevToolsActivePort'
+    if (-not (Test-Path -LiteralPath $portFile -PathType Leaf)) { return $false }
+    $lines = @(Get-Content -LiteralPath $portFile -ErrorAction SilentlyContinue)
+    if ($lines.Count -lt 2 -or $lines[0] -notmatch '^\d+$' -or -not $lines[1].StartsWith('/')) { return $false }
+    $cts = [Threading.CancellationTokenSource]::new($TimeoutMs)
+    $socket = [Net.WebSockets.ClientWebSocket]::new()
+    try {
+        [void]$socket.ConnectAsync([uri]('ws://127.0.0.1:' + $lines[0] + $lines[1]), $cts.Token).GetAwaiter().GetResult()
+        $targets = (Invoke-BrowserCdp $socket 1 'Target.getTargets' @{} $cts.Token).targetInfos
+        $pages = @($targets | Where-Object { $_.type -in @('page', 'app') })
+        if ($pages.Count -eq 0) { return $false }
+        $win = Invoke-BrowserCdp $socket 2 'Browser.getWindowForTarget' @{ targetId = $pages[0].targetId } $cts.Token
+        if ($win.bounds.windowState -eq 'fullscreen') { return $true }
+        $id = 3
+        if ($win.bounds.windowState -in @('minimized', 'maximized')) {
+            [void](Invoke-BrowserCdp $socket ($id++) 'Browser.setWindowBounds' @{ windowId = $win.windowId; bounds = @{ windowState = 'normal' } } $cts.Token)
+        }
+        [void](Invoke-BrowserCdp $socket $id 'Browser.setWindowBounds' @{ windowId = $win.windowId; bounds = @{ windowState = 'fullscreen' } } $cts.Token)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        $socket.Dispose()
+        $cts.Dispose()
+    }
+}
+
+function New-VisualsWindowWatch($Browser, $Placement,
+    [scriptblock] $Find = { param($browser) if ($browser.PSObject.Properties['Id'] -and $browser.Id) { [PartyBrowserNative]::FindBrowserWindow([int]$browser.Id) } else { [IntPtr]::Zero } },
+    [scriptblock] $Validate = { param($window, $browser) $window -ne [IntPtr]::Zero -and $browser.PSObject.Properties['Id'] -and $browser.Id -and [PartyBrowserNative]::IsBrowserWindow($window, [int]$browser.Id) },
+    [scriptblock] $Inspect = { param($window) [PartyBrowserNative]::InspectWindow($window) },
+    [scriptblock] $Place = { param($window, $screen) [PartyBrowserNative]::PlaceWindow($window, $screen.X, $screen.Y, $screen.Width, $screen.Height) },
+    [scriptblock] $Fullscreen = { Set-VisualsWindowFullscreen },
+    [scriptblock] $Clock = { [datetime]::UtcNow },
+    [int] $SteadySeconds = 1,
+    [int] $FullscreenCooldownSeconds = 2) {
+    [pscustomobject]@{
+        Browser = $Browser
+        Placement = $Placement
+        Window = [IntPtr]::Zero
+        Settled = 0
+        NextCheckUtc = [datetime]::MinValue
+        LastFullscreenUtc = [datetime]::MinValue
+        Find = $Find
+        Validate = $Validate
+        Inspect = $Inspect
+        Place = $Place
+        Fullscreen = $Fullscreen
+        Clock = $Clock
+        SteadySeconds = $SteadySeconds
+        FullscreenCooldownSeconds = $FullscreenCooldownSeconds
+    }
+}
+
+# Non-blocking check run by the session loop: keeps the browser window fullscreen on the chosen screen in physical pixels.
+function Sync-VisualsWindow($Watch, [switch] $Force) {
+    if ($null -eq $Watch -or $null -eq $Watch.Browser -or $Watch.Browser.HasExited) { return $false }
+    if ($null -eq $Watch.Placement -or $null -eq $Watch.Placement.Screen) { return $false }
+    $now = & $Watch.Clock
+    if (-not $Force -and $Watch.Settled -ge 3 -and $now -lt $Watch.NextCheckUtc) { return $true }
+    $screen = $Watch.Placement.Screen
+    if ($Watch.Window -eq [IntPtr]::Zero -or -not (& $Watch.Validate $Watch.Window $Watch.Browser)) {
+        $Watch.Window = & $Watch.Find $Watch.Browser
+        $Watch.Settled = 0
+    }
+    if ($Watch.Window -eq [IntPtr]::Zero) { return $false }
+    $state = & $Watch.Inspect $Watch.Window
+    if ($null -eq $state) { $Watch.Window = [IntPtr]::Zero; $Watch.Settled = 0; return $false }
+    if (Test-VisualsWindowFullscreenOnScreen $state $screen) {
+        if ($Watch.Settled -lt 3) { $Watch.Settled++ }
+        if ($Watch.Settled -ge 3) { $Watch.NextCheckUtc = $now.AddSeconds($Watch.SteadySeconds) }
+        return ($Watch.Settled -ge 3)
+    }
+    $Watch.Settled = 0
+    $Watch.NextCheckUtc = [datetime]::MinValue
+    $onScreen = Test-VisualsWindowOnScreen $state $screen
+    if (-not $onScreen -or -not $state.HasCaption) {
+        [void](& $Watch.Place $Watch.Window $screen)
+    } elseif (($now - $Watch.LastFullscreenUtc).TotalSeconds -ge $Watch.FullscreenCooldownSeconds) {
+        $Watch.LastFullscreenUtc = $now
+        [void](& $Watch.Fullscreen)
+    }
+    return $false
+}
+
+# Bounded wait until the browser window settles fullscreen on the chosen screen (works across mixed scale factors).
+function Move-VisualsWindow($Browser, $Placement,
+    [scriptblock] $Find = $null,
+    [scriptblock] $Inspect = $null,
+    [scriptblock] $Place = $null,
+    [scriptblock] $Fullscreen = $null,
+    [scriptblock] $Pause = { Start-Sleep -Milliseconds 200 },
+    [int] $Tries = 75) {
+    if ($null -eq $Browser -or $Browser.HasExited -or $null -eq $Placement -or $null -eq $Placement.Screen) { return $false }
+    $watchParams = @{ Browser = $Browser; Placement = $Placement }
+    if ($null -ne $Find) { $watchParams.Find = $Find; $watchParams.Validate = { param($window, $browser) $window -ne [IntPtr]::Zero } }
+    if ($null -ne $Inspect) { $watchParams.Inspect = $Inspect }
+    if ($null -ne $Place) { $watchParams.Place = $Place }
+    if ($null -ne $Fullscreen) { $watchParams.Fullscreen = $Fullscreen }
+    $watch = New-VisualsWindowWatch @watchParams
+    for ($try = 0; $try -lt $Tries -and -not $Browser.HasExited; $try++) {
+        if (Sync-VisualsWindow $watch -Force) { return $true }
         & $Pause
     }
     return $false
@@ -350,18 +543,14 @@ function Close-VisualsBrowser($Browser) {
 }
 
 function Open-VisualsBrowser([string] $Power = 'none') {
-    $script:VisualsPlacement = $null
+    $script:VisualsPlacement = if ($PreferredDisplay) { Select-VisualsScreen (Get-VisualsScreens) $PreferredDisplay $Power } else { $null }
     $browser = Get-ProfileBrowser
     if ($null -eq $browser) {
-        if ($PreferredDisplay) { $script:VisualsPlacement = Select-VisualsScreen (Get-VisualsScreens) $PreferredDisplay $Power }
         New-Item -ItemType Directory -Path $BrowserProfile -Force | Out-Null
         $portFile = Join-Path $BrowserProfile 'DevToolsActivePort'
         if (Test-Path -LiteralPath $portFile) { Remove-Item -LiteralPath $portFile }
         $launch = ((Get-BrowserArguments $script:VisualsPlacement | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' ')
         $browser = Start-Process -FilePath $ChromeExe -WorkingDirectory (Split-Path -Parent $ChromeExe) -ArgumentList $launch -PassThru
-        if ($null -ne $script:VisualsPlacement -and $script:VisualsPlacement.Position -and -not (Move-VisualsWindow $browser $script:VisualsPlacement)) {
-            $script:VisualsPlacement.Reason += '; its window did not stay on that screen'
-        }
     }
     # A held handle keeps an adopted browser's exit visible after Windows reuses its process ID.
     $null = $browser.Handle
@@ -391,6 +580,7 @@ function Start-VisualsBrowser {
         try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
         if (-not $owned) { return 0 }
         $browser = $null
+        $windowWatch = $null
         $startedAt = [datetime]::MinValue
         $station = ''
         $delay = 0
@@ -405,17 +595,20 @@ function Start-VisualsBrowser {
                 Write-Host 'The session moved to another display; reopening the visuals browser there.'
                 Close-VisualsBrowser $browser
                 $browser = $null
+                $windowWatch = $null
                 $wait = 0
             }
             if ($null -ne $browser -and $browser.HasExited) {
                 $delay = Get-RelaunchDelay $delay ([datetime]::UtcNow - $startedAt)
                 $wait = $delay
                 $browser = $null
+                $windowWatch = $null
                 Write-Host "The visuals browser closed; reopening it in $delay seconds (-Stop keeps it closed)."
             }
             if ($null -eq $browser -and $wait -gt 0) { $wait-- }
             elseif ($null -eq $browser) {
                 $browser = Open-VisualsBrowser
+                $windowWatch = if ($null -ne $script:VisualsPlacement -and $null -ne $script:VisualsPlacement.Screen) { New-VisualsWindowWatch $browser $script:VisualsPlacement } else { $null }
                 $startedAt = $browser.StartTime.ToUniversalTime()
                 $station = $session.Station
                 if ($null -ne $script:VisualsPlacement) { Write-Host ('The visuals browser opens on ' + (Format-VisualsPlacement $script:VisualsPlacement)) }
@@ -428,6 +621,7 @@ function Start-VisualsBrowser {
                 Start-Sleep -Seconds 3
             }
             if ($null -eq $helper) { $helper = Start-BrowserHelper }
+            if ($null -ne $windowWatch) { [void](Sync-VisualsWindow $windowWatch) }
             Start-Sleep -Seconds 1
         }
     } finally {

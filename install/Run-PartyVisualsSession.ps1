@@ -46,6 +46,7 @@ try {
     if ($listeners.Count) { throw 'NodeCG port is already in use outside this controller; no second instance was started.' }
     $nodecg = Start-NodecgProcess $log
     $browser = Open-VisualsBrowser $DisplayPower
+    $windowWatch = if ($null -ne $VisualsPlacement -and $null -ne $VisualsPlacement.Screen) { New-VisualsWindowWatch $browser $VisualsPlacement } else { $null }
     if ($null -ne $VisualsPlacement) { [Console]::WriteLine((@{ event = 'display'; text = (Format-VisualsPlacement $VisualsPlacement); preferredListed = $VisualsPlacement.PreferredListed; power = $VisualsPlacement.Power } | ConvertTo-Json -Compress)) }
     $helper = Start-BrowserHelper
     [Console]::WriteLine('{"event":"ready"}')
@@ -55,6 +56,7 @@ try {
         if ($browser.HasExited) { [Console]::WriteLine('{"event":"browser-ended"}'); break }
         if ($helper.HasExited) { throw 'Capture helper ended; inspect diagnostics before starting again.' }
         if ($nodecg.Process.HasExited) { throw 'NodeCG ended; inspect its local log before starting again.' }
+        if ($null -ne $windowWatch) { [void](Sync-VisualsWindow $windowWatch) }
         Start-Sleep -Milliseconds 200
     }
 } catch {
