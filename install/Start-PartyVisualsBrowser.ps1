@@ -104,6 +104,23 @@ public static class PartyBrowserNative {
   } finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
   return found.ToArray();
  }
+ [StructLayout(LayoutKind.Sequential)] struct WindowRect { public int Left, Top, Right, Bottom; }
+ [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out WindowRect rect);
+ [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+ // A window's left, top, width and height in the pixels Screens() reports; empty for no window.
+ public static int[] WindowBounds(IntPtr window) {
+  var previous = IntPtr.Zero;
+  try { previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
+  try { WindowRect rect; return GetWindowRect(window, out rect) ? new[] { rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top } : new int[0]; }
+  finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
+ }
+ public static bool PlaceWindow(IntPtr window, int x, int y, int width, int height) {
+  var previous = IntPtr.Zero;
+  try { previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
+  // 0x14: its place in the window order stays, and it is not activated.
+  try { return SetWindowPos(window, IntPtr.Zero, x, y, width, height, 0x14); }
+  finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
+ }
  [DllImport("shell32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CommandLineToArgvW(string command, out int count);
  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
  public static string[] Arguments(string command) {
@@ -193,6 +210,31 @@ function Add-VisualsGeometry($Placement, $Screens) {
     $Placement.Position = '{0},{1}' -f $left, $top
     $Placement.Size = '{0},{1}' -f ([int][Math]::Ceiling(($screen.X + $screen.Width) / $scale) - $left), ([int][Math]::Ceiling(($screen.Y + $screen.Height) / $scale) - $top)
     return $Placement
+}
+
+# Chrome opens a window that starts fullscreen on the screen of the window in front, whatever position it was given.
+# Once the window exists it is put on the chosen screen; true when three readings in a row find it there.
+function Move-VisualsWindow($Browser, $Placement,
+    [scriptblock] $Bounds = { param($window) [PartyBrowserNative]::WindowBounds($window) },
+    [scriptblock] $Place = { param($window, $screen) [PartyBrowserNative]::PlaceWindow($window, $screen.X, $screen.Y, $screen.Width, $screen.Height) },
+    [scriptblock] $Pause = { Start-Sleep -Milliseconds 200 }, [int] $Tries = 75) {
+    if ($null -eq $Placement -or $null -eq $Placement.Screen -or -not $Placement.Position) { return $false }
+    $screen = $Placement.Screen
+    $held = 0
+    for ($try = 0; $try -lt $Tries -and -not $Browser.HasExited; $try++) {
+        $Browser.Refresh()
+        $window = $Browser.MainWindowHandle
+        $at = @(if ($window -ne [IntPtr]::Zero) { & $Bounds $window })
+        if ($at.Count -eq 4 -and $at[0] -eq $screen.X -and $at[1] -eq $screen.Y -and $at[2] -eq $screen.Width -and $at[3] -eq $screen.Height) {
+            $held++
+            if ($held -ge 3) { return $true }
+        } else {
+            $held = 0
+            if ($at.Count -eq 4) { [void](& $Place $window $screen) }
+        }
+        & $Pause
+    }
+    return $false
 }
 
 function Format-VisualsPlacement($Placement) {
@@ -317,6 +359,9 @@ function Open-VisualsBrowser([string] $Power = 'none') {
         if (Test-Path -LiteralPath $portFile) { Remove-Item -LiteralPath $portFile }
         $launch = ((Get-BrowserArguments $script:VisualsPlacement | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' ')
         $browser = Start-Process -FilePath $ChromeExe -WorkingDirectory (Split-Path -Parent $ChromeExe) -ArgumentList $launch -PassThru
+        if ($null -ne $script:VisualsPlacement -and $script:VisualsPlacement.Position -and -not (Move-VisualsWindow $browser $script:VisualsPlacement)) {
+            $script:VisualsPlacement.Reason += '; its window did not stay on that screen'
+        }
     }
     # A held handle keeps an adopted browser's exit visible after Windows reuses its process ID.
     $null = $browser.Handle

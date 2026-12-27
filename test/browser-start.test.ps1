@@ -48,6 +48,35 @@ Check 'an unknown power reading leaves the choice to the display list' ($pick.Sc
 $pick = Select-VisualsScreen $layout 'Big TV' 'off'
 Check 'a preferred display that is off gives way to a screen that is not the primary' ($pick.Screen.Device -eq '\\.\DISPLAY2' -and $pick.PreferredListed -and $pick.Reason -eq 'the preferred display is off; first screen other than the primary')
 Check 'the placement records the power reading it was chosen with' ($pick.Power -eq 'off' -and (Select-VisualsScreen $layout 'Big TV' 'none').Power -eq 'none')
+function New-WindowBrowser([IntPtr] $Window) {
+    $fake = [pscustomobject]@{ HasExited = $false; MainWindowHandle = $Window; Refreshed = 0 }
+    $fake | Add-Member ScriptMethod Refresh { $this.Refreshed++ }
+    $fake
+}
+$onTv = Select-VisualsScreen $layout 'Big TV' 'on'
+$script:windowAt = @(3840, 0, 3840, 1600); $script:placed = @()
+$bounds = { param($window) $script:windowAt }
+$place = { param($window, $screen) $script:placed += ,@($screen.X, $screen.Y, $screen.Width, $screen.Height); $script:windowAt = @($screen.X, $screen.Y, $screen.Width, $screen.Height); $true }
+Check 'a window Chrome opened on another screen is put on the chosen screen' ((Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $onTv $bounds $place { }) -and $script:placed.Count -eq 1 -and ($script:placed[0] -join ',') -eq '1920,-2160,3840,2160')
+$script:placed = @()
+Check 'a window already on the chosen screen is left alone' ((Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $onTv $bounds $place { }) -and $script:placed.Count -eq 0)
+$script:windowAt = @(3840, 0, 3840, 1600); $script:placed = @(); $script:readings = 0
+$bounces = { param($window) $script:readings++; if ($script:readings -eq 3) { $script:windowAt = @(3840, 0, 3840, 1600) }; $script:windowAt }
+Check 'a window Chrome moves back after the first reading is put there again' ((Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $onTv $bounces $place { }) -and $script:placed.Count -eq 2)
+$script:placed = @(); $late = New-WindowBrowser ([IntPtr]::Zero)
+$appears = { param($window) $script:windowAt }
+$script:windowAt = @(0, 0, 3840, 1600)
+$late | Add-Member -Force ScriptMethod Refresh { $this.Refreshed++; if ($this.Refreshed -ge 4) { $this.MainWindowHandle = [IntPtr]9 } }
+Check 'the move waits for the window to exist' ((Move-VisualsWindow $late $onTv $appears $place { }) -and $late.Refreshed -ge 4 -and $script:placed.Count -eq 1)
+$script:placed = @(); $script:windowAt = @(3840, 0, 3840, 1600)
+$stuck = { param($window, $screen) $script:placed += 1; $false }
+Check 'a window that never reaches the screen is reported, after a bounded number of tries' (-not (Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $onTv $bounds $stuck { } 5) -and $script:placed.Count -eq 5)
+$mixedPick = Select-VisualsScreen @($deskLeft, (New-Screen '\\.\DISPLAY3' @('Big TV') 1920 -2160 3840 2160 $false 144)) 'Big TV' 'on'
+$script:placed = @()
+Check 'without a position Chrome can be given, the window is not moved' (-not (Move-VisualsWindow (New-WindowBrowser ([IntPtr]7)) $mixedPick $bounds $place { }) -and $script:placed.Count -eq 0)
+$gone = New-WindowBrowser ([IntPtr]7); $gone.HasExited = $true
+Check 'a browser that has exited is not waited for' (-not (Move-VisualsWindow $gone $onTv $bounds $place { }) -and $gone.Refreshed -eq 0)
+Check 'no window has no bounds' (@([PartyBrowserNative]::WindowBounds([IntPtr]::Zero)).Count -eq 0)
 $pick = Select-VisualsScreen @($deskLeft, $deskRight) 'Big TV' 'on'
 Check 'a preferred display Windows does not list gives way to a screen that is not the primary' ($pick.Screen.Device -eq '\\.\DISPLAY2' -and -not $pick.PreferredListed -and $pick.Reason -eq 'the preferred display is not connected; first screen other than the primary')
 $farLeft = New-Screen '\\.\DISPLAY4' @('Side Monitor') -1920 0 1920 1080
@@ -275,9 +304,16 @@ Check 'opens the browser once, runs the helper, and closes both on a stop reques
 Check 'launch carries no window geometry' ($script:launchArgs -notmatch '--window-(position|size)=')
 $PreferredDisplay = 'Big TV'
 function Get-VisualsScreens { $layout }
+$script:moveStays = $true
+function Move-VisualsWindow { param($Browser, $Placement); $script:events += 'window-move:' + $Placement.Screen.Device; return $script:moveStays }
 Reset-Run -StopAt 3
 [void](Start-VisualsBrowser)
 Check 'with a preferred display each launch carries the chosen screen' ($script:launchArgs -match '"--window-position=1920,-2160" "--window-size=3840,2160"' -and (Format-VisualsPlacement $script:VisualsPlacement).StartsWith('\\.\DISPLAY3 (Big TV, '))
+Check 'the window is put on the chosen screen right after the launch, before the helper starts' (($script:events[0..2] -join ',') -eq 'browser-start,window-move:\\.\DISPLAY3,helper-start')
+$script:moveStays = $false
+Reset-Run -StopAt 3
+[void](Start-VisualsBrowser)
+Check 'a window that did not stay on the chosen screen is said so in the log line' ((Format-VisualsPlacement $script:VisualsPlacement).EndsWith('; its window did not stay on that screen'))
 $PreferredDisplay = ''
 Reset-Run -StopAt 0
 $code = Start-VisualsBrowser
