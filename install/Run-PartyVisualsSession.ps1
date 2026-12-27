@@ -4,8 +4,11 @@ param([Parameter(Mandatory = $true)][string] $ConfigPath, [ValidateSet('none', '
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
+# Console.In is a synchronized reader: its ReadLineAsync returns only once a line has arrived, which would hold
+# the loop below until the stop. This reader's returns at once; one reader takes both lines.
+$stdin = New-Object IO.StreamReader([Console]::OpenStandardInput(), [Console]::InputEncoding, $false)
 # The controller assigns this process to its Job before permitting any children.
-if ([Console]::ReadLine() -ne 'start') { exit 0 }
+if ($stdin.ReadLine() -ne 'start') { exit 0 }
 $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
 if ($config.version -ne 1) { throw 'Unsupported worker configuration.' }
 . (Join-Path $PSScriptRoot 'Start-PartyVisualsNodecg.ps1')
@@ -52,7 +55,7 @@ try {
     if ($null -ne $VisualsPlacement) { & $sendDisplay (Format-VisualsPlacement $VisualsPlacement) }
     $helper = Start-BrowserHelper
     [Console]::WriteLine('{"event":"ready"}')
-    $inputLine = [Console]::In.ReadLineAsync()
+    $inputLine = $stdin.ReadLineAsync()
     while ($true) {
         if ($inputLine.IsCompleted) { break }
         if ($browser.HasExited) { [Console]::WriteLine('{"event":"browser-ended"}'); break }
