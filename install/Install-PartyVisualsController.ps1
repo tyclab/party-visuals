@@ -170,7 +170,8 @@ function New-ControllerTaskDefinition([string] $Exe) {
     # Task Scheduler starts nothing again after an exit, whatever its code. The second
     # trigger asks every minute; IgnoreNew drops it while the controller runs.
     $triggers = @((New-ScheduledTaskTrigger -AtLogOn -User $user), (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval ([timespan]::FromMinutes(1))))
-    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([timespan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 999 -RestartInterval ([timespan]::FromMinutes(1))
+    # NodeCG and the capture helper inherit the controller's priority. The task default of 7 is below normal.
+    $settings = New-ScheduledTaskSettingsSet -Priority 5 -MultipleInstances IgnoreNew -ExecutionTimeLimit ([timespan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 999 -RestartInterval ([timespan]::FromMinutes(1))
     return @{ Action = $action; Triggers = $triggers; Settings = $settings; User = $user }
 }
 function Register-ControllerTask([string] $Exe) {

@@ -57,6 +57,7 @@ try {
     Check 'mentioning owned filename does not grant takeover' $refused
     function Get-ScheduledTask($TaskName) { return $null }
     $task = New-ControllerTaskDefinition (Join-Path $sandbox 'releases\abc\party-visuals.exe')
+    Check 'the controller task starts at normal priority for NodeCG and the browser' ($task.Settings.Priority -eq 5)
     $watch = @($task.Triggers | Where-Object { $_.Repetition -and $_.Repetition.Interval -eq 'PT1M' })
     Check 'the task starts at logon and asks every minute without end, ignoring the start while the controller runs' ($task.Triggers.Count -eq 2 -and $watch.Count -eq 1 -and -not $watch[0].Repetition.Duration -and "$($task.Settings.MultipleInstances)" -eq 'IgnoreNew' -and $task.Action.Arguments -eq ('--root "' + $sandbox + '" app'))
     $script:asked = ''; $script:run = @()
